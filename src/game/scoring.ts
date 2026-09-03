@@ -1,0 +1,212 @@
+import { Card, Player, PlayerScoreSummary, RoundResult } from './types';
+import { evaluate13CardHand, evaluateLosingHand } from './handEvaluator';
+
+/**
+ * Calculates scores for all players at the end of a round.
+ * The winner receives 0 points.
+ * All other active players are evaluated according to Section 8:
+ * - Missing RUMMY or SECONDS => 80 points
+ * - Has both RUMMY and SECONDS => sum of remaining ungrouped card points
+ */
+export function calculateRoundScoring(
+  players: Player[],
+  winnerId: string,
+  wildJokerCard: Card,
+  roundNumber: number,
+  maxPointLimit: number,
+  closingCard?: Card
+): RoundResult {
+  const winner = players.find((p) => p.id === winnerId);
+  const playerScores: PlayerScoreSummary[] = [];
+  const newlyEliminatedIds: string[] = [];
+
+  for (const player of players) {
+    // If player was already eliminated in prior rounds, they don't play or change score
+    if (player.status === 'ELIMINATED') {
+      playerScores.push({
+        playerId: player.id,
+        playerName: player.name,
+        hasRummy: false,
+        hasSeconds: false,
+        roundPoints: 0,
+        totalPoints: player.totalPoints,
+        status: 'ELIMINATED',
+        hand: [],
+        combinations: [],
+        ungroupedCards: [],
+        isWinner: false,
+      });
+      continue;
+    }
+
+    if (player.id === winnerId) {
+      // Winner receives 0 points
+      const evalResult = evaluate13CardHand(player.cards, wildJokerCard);
+      playerScores.push({
+        playerId: player.id,
+        playerName: player.name,
+        hasRummy: true,
+        hasSeconds: evalResult.hasSeconds,
+        roundPoints: 0,
+        totalPoints: player.totalPoints,
+        status: 'ACTIVE',
+        hand: player.cards,
+        combinations: evalResult.combinations,
+        ungroupedCards: evalResult.ungroupedCards,
+        isWinner: true,
+        closingCard,
+      });
+    } else {
+      // Losing player evaluation: server searches all legal combinations to find minimum penalty
+      const evalResult = evaluateLosingHand(player.cards, wildJokerCard);
+      const roundPoints = evalResult.calculatedPoints;
+      const newTotal = player.totalPoints + roundPoints;
+      const isEliminated = newTotal > maxPointLimit;
+
+      if (isEliminated) {
+        newlyEliminatedIds.push(player.id);
+      }
+
+      playerScores.push({
+        playerId: player.id,
+        playerName: player.name,
+        hasRummy: evalResult.hasRummy,
+        hasSeconds: evalResult.hasSeconds,
+        roundPoints,
+        totalPoints: newTotal,
+        status: isEliminated ? 'ELIMINATED' : 'ACTIVE',
+        hand: player.cards,
+        combinations: evalResult.combinations,
+        ungroupedCards: evalResult.ungroupedCards,
+        isWinner: false,
+      });
+    }
+  }
+
+  // Check remaining active players
+  const activePlayers = playerScores.filter((p) => p.status === 'ACTIVE');
+  let finalWinnerId: string | null = null;
+  if (activePlayers.length === 1) {
+    finalWinnerId = activePlayers[0].playerId;
+  }
+
+  return {
+    roundNumber,
+    winnerId,
+    winnerName: winner ? winner.name : 'Unknown',
+    isInvalidDeclaration: false,
+    closingCard: closingCard || null,
+    revealedWildJoker: wildJokerCard,
+    playerScores,
+    eliminatedPlayerIds: newlyEliminatedIds,
+    finalWinnerId,
+  };
+}
+
+/**
+ * Calculates scores when an INVALID DECLARATION occurs.
+ * Strict rules:
+ * - The round immediately ends.
+ * - Declaring player immediately receives 80 POINTS penalty.
+ * - All other players receive 0 POINTS for this round (cumulative scores unchanged).
+ * - Other players' hands are NOT evaluated or scored.
+ * - If declaring player's cumulative score > maxPointLimit => ELIMINATED.
+ * - If only 1 active player remains => declared FINAL WINNER.
+ */
+export function calculateInvalidDeclarationScoring(
+  players: Player[],
+  invalidDeclarerId: string,
+  failureReason: string,
+  wildJokerCard: Card,
+  roundNumber: number,
+  maxPointLimit: number,
+  closingCard?: Card
+): RoundResult {
+  const declarer = players.find((p) => p.id === invalidDeclarerId);
+  const playerScores: PlayerScoreSummary[] = [];
+  const newlyEliminatedIds: string[] = [];
+
+  for (const player of players) {
+    if (player.status === 'ELIMINATED') {
+      playerScores.push({
+        playerId: player.id,
+        playerName: player.name,
+        hasRummy: false,
+        hasSeconds: false,
+        roundPoints: 0,
+        totalPoints: player.totalPoints,
+        status: 'ELIMINATED',
+        hand: [],
+        combinations: [],
+        ungroupedCards: [],
+        isWinner: false,
+      });
+      continue;
+    }
+
+    if (player.id === invalidDeclarerId) {
+      // Declaring player receives 80 points penalty
+      const newTotal = player.totalPoints + 80;
+      const isEliminated = newTotal > maxPointLimit;
+
+      if (isEliminated) {
+        newlyEliminatedIds.push(player.id);
+      }
+
+      // Evaluate their hand solely to display Rummy / Seconds status and reason
+      const evalResult = evaluateLosingHand(player.cards, wildJokerCard);
+
+      playerScores.push({
+        playerId: player.id,
+        playerName: player.name,
+        hasRummy: evalResult.hasRummy,
+        hasSeconds: evalResult.hasSeconds,
+        roundPoints: 80,
+        totalPoints: newTotal,
+        status: isEliminated ? 'ELIMINATED' : 'ACTIVE',
+        hand: player.cards,
+        combinations: evalResult.combinations,
+        ungroupedCards: evalResult.ungroupedCards,
+        isWinner: false,
+        closingCard,
+      });
+    } else {
+      // All other players: 0 points for this round, cumulative scores unchanged!
+      playerScores.push({
+        playerId: player.id,
+        playerName: player.name,
+        hasRummy: false,
+        hasSeconds: false,
+        roundPoints: 0,
+        totalPoints: player.totalPoints, // UNCHANGED
+        status: 'ACTIVE',
+        hand: player.cards,
+        combinations: [],
+        ungroupedCards: player.cards,
+        isWinner: false,
+      });
+    }
+  }
+
+  // Check remaining active players
+  const activePlayers = playerScores.filter((p) => p.status === 'ACTIVE');
+  let finalWinnerId: string | null = null;
+  if (activePlayers.length === 1) {
+    finalWinnerId = activePlayers[0].playerId;
+  }
+
+  return {
+    roundNumber,
+    winnerId: null,
+    winnerName: '',
+    isInvalidDeclaration: true,
+    invalidDeclarerId,
+    invalidDeclarerName: declarer ? declarer.name : 'Unknown',
+    invalidReason: failureReason,
+    closingCard: closingCard || null,
+    revealedWildJoker: wildJokerCard,
+    playerScores,
+    eliminatedPlayerIds: newlyEliminatedIds,
+    finalWinnerId,
+  };
+}

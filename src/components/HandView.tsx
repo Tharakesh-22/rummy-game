@@ -1,0 +1,519 @@
+import React, { useState, useEffect, useRef, useMemo } from 'react';
+import { Card } from '../game/types';
+import { CardView } from './CardView';
+import { classifyCombination } from '../game/combinationValidator';
+import { RANK_VALUE_MAP } from '../game/rules';
+import { findNaturalRummy } from '../game/rummyDetector';
+import {
+  ArrowRightLeft,
+  Sparkles,
+  Plus,
+  CheckCircle2,
+  Layers,
+  RotateCcw,
+  Trash2,
+  MinusCircle,
+  Eye,
+  Lock,
+  Unlock,
+  AlertCircle,
+} from 'lucide-react';
+
+interface HandViewProps {
+  cards: Card[];
+  wildJokerCard: Card | null;
+  isMyTurn: boolean;
+  turnPhase: 'DRAW' | 'DISCARD';
+  roundNumber?: number;
+  hiddenJokerMode?: boolean;
+  isWildJokerHidden?: boolean;
+  hasRevealedRummy?: boolean;
+  isOpeningPlayer?: boolean;
+  onDiscard: (cardId: string) => void;
+  onDeclare: (initialClosingCardId?: string | null) => void;
+  onRevealHiddenJoker?: () => void;
+}
+
+export const HandView: React.FC<HandViewProps> = ({
+  cards,
+  wildJokerCard,
+  isMyTurn,
+  turnPhase,
+  roundNumber = 1,
+  hiddenJokerMode = false,
+  isWildJokerHidden = false,
+  hasRevealedRummy = false,
+  isOpeningPlayer = false,
+  onDiscard,
+  onDeclare,
+  onRevealHiddenJoker,
+}) => {
+  // Set of selected card IDs (supports multi-selection for touch screens)
+  const [selectedCardIds, setSelectedCardIds] = useState<Set<string>>(new Set());
+  // Groups of card IDs
+  const [cardGroups, setCardGroups] = useState<string[][]>([]);
+  // User prompt / hint message for actions like Show Joker
+  const [hintMessage, setHintMessage] = useState<string | null>(null);
+  // Track previous round number to reset groups when round changes
+  const lastRoundRef = useRef<number>(roundNumber);
+
+  // Authoritative check if user hand contains a natural Rummy
+  const naturalRummy = useMemo(() => {
+    return findNaturalRummy(cards, wildJokerCard);
+  }, [cards, wildJokerCard]);
+
+  // Card lookup map
+  const cardMap = new Map<string, Card>();
+  for (const c of cards) {
+    cardMap.set(c.id, c);
+  }
+
+  // 1. Reset groups when roundNumber changes
+  useEffect(() => {
+    if (lastRoundRef.current !== roundNumber) {
+      lastRoundRef.current = roundNumber;
+      setSelectedCardIds(new Set());
+      if (cards.length > 0) {
+        setCardGroups([cards.map((c) => c.id)]);
+      } else {
+        setCardGroups([]);
+      }
+    }
+  }, [roundNumber, cards]);
+
+  // 2. Re-sync card groups when hand changes (e.g. drawn or discarded)
+  useEffect(() => {
+    if (cards.length === 0) {
+      setCardGroups([]);
+      setSelectedCardIds(new Set());
+      return;
+    }
+
+    const currentCardIds = new Set(cards.map((c) => c.id));
+
+    // Clear any selections that no longer exist
+    setSelectedCardIds((prev) => {
+      const next = new Set<string>();
+      for (const id of prev) {
+        if (currentCardIds.has(id)) next.add(id);
+      }
+      return next;
+    });
+
+    // Clean current groups of discarded/missing cards
+    const updatedGroups = cardGroups
+      .map((group) => group.filter((id) => currentCardIds.has(id)))
+      .filter((group) => group.length > 0);
+
+    const assignedIds = new Set(updatedGroups.flat());
+    const unassignedIds = cards.filter((c) => !assignedIds.has(c.id)).map((c) => c.id);
+
+    if (updatedGroups.length === 0) {
+      setCardGroups([unassignedIds]);
+    } else if (unassignedIds.length > 0) {
+      updatedGroups[updatedGroups.length - 1].push(...unassignedIds);
+      setCardGroups(updatedGroups);
+    } else {
+      setCardGroups(updatedGroups);
+    }
+  }, [cards.map((c) => c.id).join(',')]);
+
+  // Multi-card selection toggle for touch & mouse
+  const handleCardClick = (cardId: string) => {
+    setSelectedCardIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(cardId)) {
+        next.delete(cardId);
+      } else {
+        next.add(cardId);
+      }
+      return next;
+    });
+  };
+
+  const handleShowWildJokerClick = () => {
+    if (naturalRummy) {
+      if (onRevealHiddenJoker) {
+        onRevealHiddenJoker();
+      }
+    } else {
+      setHintMessage(
+        'To reveal the Wild Joker, you must have a valid natural Rummy (pure sequence of 3+ consecutive cards in the same suit) in your hand.'
+      );
+      setTimeout(() => setHintMessage(null), 5000);
+    }
+  };
+
+  const handleClearSelection = () => {
+    setSelectedCardIds(new Set());
+  };
+
+  // Sort Hand by Suit
+  const handleSortBySuit = () => {
+    const suitOrder = { S: 0, H: 1, C: 2, D: 3, JOKER: 4 };
+    const sorted = [...cards].sort((a, b) => {
+      const suitDiff = suitOrder[a.suit] - suitOrder[b.suit];
+      if (suitDiff !== 0) return suitDiff;
+      return RANK_VALUE_MAP[a.rank] - RANK_VALUE_MAP[b.rank];
+    });
+
+    const suitGroups: Record<string, string[]> = { S: [], H: [], C: [], D: [], JOKER: [] };
+    for (const c of sorted) {
+      suitGroups[c.suit].push(c.id);
+    }
+
+    const newGroups = Object.values(suitGroups).filter((g) => g.length > 0);
+    setCardGroups(newGroups);
+    setSelectedCardIds(new Set());
+  };
+
+  // Sort Hand by Rank
+  const handleSortByRank = () => {
+    const sorted = [...cards].sort((a, b) => {
+      const rankDiff = RANK_VALUE_MAP[a.rank] - RANK_VALUE_MAP[b.rank];
+      if (rankDiff !== 0) return rankDiff;
+      return a.suit.localeCompare(b.suit);
+    });
+    setCardGroups([sorted.map((c) => c.id)]);
+    setSelectedCardIds(new Set());
+  };
+
+  // Create Group from all selected cards (touch friendly multi-selection)
+  const handleCreateGroupFromSelected = () => {
+    if (selectedCardIds.size === 0) return;
+    const selectedArray = Array.from(selectedCardIds);
+
+    // Remove selected cards from their existing groups
+    const remainingGroups = cardGroups
+      .map((g) => g.filter((id) => !selectedCardIds.has(id)))
+      .filter((g) => g.length > 0);
+
+    // Add selected cards as their own new group
+    setCardGroups([...remainingGroups, selectedArray]);
+    setSelectedCardIds(new Set());
+  };
+
+  // Ungroup selected cards or dissolve group
+  const handleUngroupSelected = () => {
+    if (selectedCardIds.size === 0) return;
+    // Flatten selected cards back into a single pool or append to last group
+    const remainingGroups = cardGroups
+      .map((g) => g.filter((id) => !selectedCardIds.has(id)))
+      .filter((g) => g.length > 0);
+
+    const ungrouped = Array.from(selectedCardIds);
+    if (remainingGroups.length === 0) {
+      setCardGroups([ungrouped]);
+    } else {
+      // Append to the last group
+      remainingGroups[remainingGroups.length - 1].push(...ungrouped);
+      setCardGroups(remainingGroups);
+    }
+    setSelectedCardIds(new Set());
+  };
+
+  // Move selected card(s) into a specific target group
+  const handleMoveSelectedToGroup = (targetGroupIndex: number) => {
+    if (selectedCardIds.size === 0) return;
+    const selectedArray = Array.from(selectedCardIds);
+
+    const newGroups = cardGroups
+      .map((group, idx) => {
+        if (idx === targetGroupIndex) {
+          const combined = [...group];
+          for (const id of selectedArray) {
+            if (!combined.includes(id)) combined.push(id);
+          }
+          return combined;
+        }
+        return group.filter((id) => !selectedCardIds.has(id));
+      })
+      .filter((g) => g.length > 0);
+
+    setCardGroups(newGroups);
+    setSelectedCardIds(new Set());
+  };
+
+  // Discard single card
+  const handleDiscardClick = () => {
+    if (selectedCardIds.size !== 1) return;
+    const cardIdToDiscard = Array.from(selectedCardIds)[0];
+    onDiscard(cardIdToDiscard);
+    setSelectedCardIds(new Set());
+  };
+
+  // Declare Hand
+  const handleDeclareClick = () => {
+    const singleSelected = selectedCardIds.size === 1 ? Array.from(selectedCardIds)[0] : null;
+    onDeclare(singleSelected);
+  };
+
+  const selectedCount = selectedCardIds.size;
+  const singleSelectedId = selectedCount === 1 ? Array.from(selectedCardIds)[0] : null;
+
+  return (
+    <div className="w-full bg-[#0B100E]/98 backdrop-blur border-t border-[#1C2822] p-2 sm:p-3 text-[#EAECEB] pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+      {/* Mobile-Responsive Action Bar */}
+      <div className="flex flex-wrap items-center justify-between gap-2 mb-2 pb-2 border-b border-[#1A2620]">
+        {/* Left Side: Grouping & Sorting Controls */}
+        <div className="flex items-center flex-wrap gap-1.5 sm:gap-2">
+          <span className="text-[11px] sm:text-xs font-semibold uppercase tracking-wider text-[#8FA399]">
+            Hand ({cards.length})
+          </span>
+
+          <button
+            id="btn-sort-suit"
+            onClick={handleSortBySuit}
+            className="min-h-[36px] sm:min-h-[32px] px-2.5 py-1 text-xs bg-[#141F1A] hover:bg-[#1E2B25] active:scale-95 text-[#DCE2DF] border border-[#23332B] rounded-lg transition font-medium flex items-center gap-1 cursor-pointer"
+            title="Sort cards by suit"
+          >
+            <Sparkles className="w-3.5 h-3.5 text-[#D4AF37]" />
+            <span className="text-xs">Sort Suit</span>
+          </button>
+
+          <button
+            id="btn-sort-rank"
+            onClick={handleSortByRank}
+            className="min-h-[36px] sm:min-h-[32px] px-2.5 py-1 text-xs bg-[#141F1A] hover:bg-[#1E2B25] active:scale-95 text-[#DCE2DF] border border-[#23332B] rounded-lg transition font-medium cursor-pointer"
+            title="Sort cards by rank"
+          >
+            Sort Rank
+          </button>
+
+          {/* Group / Ungroup Buttons when cards are selected */}
+          {selectedCount >= 2 && (
+            <button
+              id="btn-group-selected"
+              onClick={handleCreateGroupFromSelected}
+              className="min-h-[36px] sm:min-h-[32px] px-3 py-1 text-xs bg-[#1A3324] hover:bg-[#234431] active:scale-95 text-[#52B788] border border-[#2D6A4F] rounded-lg transition font-bold flex items-center gap-1.5 shadow-md shadow-black/40 cursor-pointer animate-pulse"
+              title="Group selected cards together"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>GROUP ({selectedCount})</span>
+            </button>
+          )}
+
+          {selectedCount === 1 && (
+            <button
+              id="btn-new-group-single"
+              onClick={handleCreateGroupFromSelected}
+              className="min-h-[36px] sm:min-h-[32px] px-2.5 py-1 text-xs bg-[#172238] hover:bg-[#202E4A] active:scale-95 text-[#8EA7E9] border border-[#2A3B5E] rounded-lg transition font-medium flex items-center gap-1 cursor-pointer"
+              title="Form a new group with selected card"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>New Group</span>
+            </button>
+          )}
+
+          {selectedCount > 0 && (
+            <button
+              id="btn-ungroup-selected"
+              onClick={handleUngroupSelected}
+              className="min-h-[36px] sm:min-h-[32px] px-2 py-1 text-xs bg-[#241717] hover:bg-[#332020] active:scale-95 text-[#E07A7A] border border-[#4D2B2B] rounded-lg transition font-medium flex items-center gap-1 cursor-pointer"
+              title="Dissolve selected cards to ungrouped pool"
+            >
+              <MinusCircle className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Ungroup</span>
+            </button>
+          )}
+
+          {selectedCount > 0 && (
+            <button
+              onClick={handleClearSelection}
+              className="min-h-[36px] sm:min-h-[32px] px-2 py-1 text-xs text-[#7A8A82] hover:text-[#EAECEB] transition cursor-pointer"
+              title="Clear selection"
+            >
+              Clear ({selectedCount})
+            </button>
+          )}
+
+          {/* Hidden Joker: Show Wild Joker Action Button */}
+          {hiddenJokerMode && isWildJokerHidden && !hasRevealedRummy && (
+            <button
+              id="btn-show-wild-joker"
+              onClick={handleShowWildJokerClick}
+              className={`min-h-[36px] sm:min-h-[32px] px-3 py-1 text-xs font-bold rounded-xl transition flex items-center gap-1.5 cursor-pointer shadow-md select-none ${
+                naturalRummy
+                  ? 'bg-gradient-to-r from-[#D4AF37] to-[#B89628] hover:from-[#E5C158] hover:to-[#D4AF37] text-[#0A0F0D] ring-2 ring-[#D4AF37] shadow-lg shadow-[#D4AF37]/30 animate-pulse font-black'
+                  : 'bg-[#141C18] hover:bg-[#1A2620] text-[#9CB5A8] border border-[#253A2F]'
+              }`}
+              title={
+                naturalRummy
+                  ? 'Valid natural Rummy detected! Tap to reveal the Wild Joker to all players.'
+                  : 'Requires a natural pure sequence (3+ cards of same suit, no Joker)'
+              }
+            >
+              {naturalRummy ? (
+                <Sparkles className="w-3.5 h-3.5 text-[#0A0F0D]" />
+              ) : (
+                <Eye className="w-3.5 h-3.5 text-[#D4AF37]" />
+              )}
+              <span>SHOW WILD JOKER</span>
+              {naturalRummy && (
+                <span className="text-[9px] px-1.5 py-0.2 bg-[#0A0F0D] text-[#D4AF37] font-black rounded-full uppercase">
+                  Rummy Ready
+                </span>
+              )}
+            </button>
+          )}
+
+          {hiddenJokerMode && hasRevealedRummy && (
+            <div className="hidden sm:inline-flex items-center gap-1 px-2.5 py-1 bg-[#12241A] border border-[#234A35] text-[#52B788] text-[11px] font-bold rounded-lg">
+              <Unlock className="w-3 h-3 text-[#52B788]" />
+              <span>Rummy Revealed • Open Pile Unlocked</span>
+            </div>
+          )}
+        </div>
+
+        {/* Right Side: Turn Action Buttons (Discard & Declare) */}
+        <div className="flex items-center gap-2">
+          {isMyTurn && turnPhase === 'DISCARD' && (
+            <>
+              <button
+                id="btn-discard"
+                disabled={selectedCount !== 1}
+                onClick={handleDiscardClick}
+                className={`min-h-[44px] sm:min-h-[36px] px-4 py-1.5 text-xs sm:text-sm font-bold rounded-xl transition shadow-md flex items-center gap-1.5 cursor-pointer select-none ${
+                  selectedCount === 1
+                    ? 'bg-[#8C2526] hover:bg-[#A32E30] text-white shadow-lg shadow-[#8C2526]/40 border border-[#B91C1C] ring-2 ring-[#B91C1C]/40 animate-pulse'
+                    : 'bg-[#131916] text-[#55635C] border border-[#1A231F] cursor-not-allowed opacity-60'
+                }`}
+                title={selectedCount === 1 ? 'Discard the selected card to end turn' : 'Select exactly 1 card to discard'}
+              >
+                <span>Discard Card</span>
+              </button>
+
+              <button
+                id="btn-declare"
+                disabled={cards.length !== 14}
+                onClick={handleDeclareClick}
+                className={`min-h-[44px] sm:min-h-[36px] px-4 py-1.5 text-xs sm:text-sm font-extrabold rounded-xl transition shadow-md flex items-center gap-1.5 cursor-pointer select-none ${
+                  cards.length === 14
+                    ? 'bg-gradient-to-r from-[#D4AF37] to-[#C99C25] hover:from-[#E5C158] hover:to-[#D4AF37] text-[#0A0F0D] shadow-lg shadow-[#D4AF37]/30 ring-2 ring-[#D4AF37]/60 font-black font-display tracking-wider'
+                    : 'bg-[#131916] text-[#55635C] border border-[#1A231F] cursor-not-allowed opacity-60'
+                }`}
+                title={cards.length === 14 ? 'Begin multi-step declaration' : 'Must draw a card (14 cards in hand) before declaring'}
+              >
+                <CheckCircle2 className="w-4 h-4 text-[#0A0F0D]" />
+                <span>DECLARE</span>
+              </button>
+            </>
+          )}
+
+          {isMyTurn && turnPhase === 'DRAW' && (
+            <div className="min-h-[44px] sm:min-h-[36px] px-3.5 py-1.5 bg-[#1D170A] border border-[#D4AF37]/50 text-[#D4AF37] text-xs font-bold rounded-xl flex items-center gap-2 animate-pulse shadow-md">
+              <span className="w-2 h-2 rounded-full bg-[#D4AF37] animate-ping" />
+              <span>Tap Draw or Discard pile above</span>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Informative Hint Banner if user tapped Show Joker without Rummy */}
+      {hintMessage && (
+        <div className="mx-2 mb-2 p-2.5 bg-[#1C1808] border border-[#D4AF37]/60 text-[#EAECEB] text-xs rounded-xl flex items-center justify-between gap-2 animate-in fade-in shadow-lg">
+          <div className="flex items-center gap-2">
+            <AlertCircle className="w-4 h-4 text-[#D4AF37] shrink-0" />
+            <span>{hintMessage}</span>
+          </div>
+          <button
+            onClick={() => setHintMessage(null)}
+            className="text-[#8FA399] hover:text-white text-xs px-2 py-0.5 cursor-pointer"
+          >
+            ✕
+          </button>
+        </div>
+      )}
+
+      {/* Card Groups Container with Touch-Friendly Horizontal Scroll */}
+      <div className="flex items-start gap-2.5 sm:gap-4 overflow-x-auto pb-2 scrollbar-thin touch-pan-x">
+        {cardGroups.map((groupCardIds, groupIndex) => {
+          const groupCards = groupCardIds
+            .map((id) => cardMap.get(id))
+            .filter((c): c is Card => c !== undefined);
+
+          const classification = classifyCombination(groupCards, wildJokerCard);
+          const hasSelectedCardInGroup = groupCardIds.some((id) => selectedCardIds.has(id));
+
+          return (
+            <div
+              key={groupIndex}
+              className={`flex-shrink-0 bg-[#0D1411]/95 border rounded-2xl p-2 sm:p-2.5 flex flex-col gap-1.5 transition-all shadow-lg ${
+                hasSelectedCardInGroup ? 'border-[#D4AF37]/40 ring-1 ring-[#D4AF37]/20' : 'border-[#1B2721]'
+              }`}
+            >
+              {/* Group Header & Combination Status Badge */}
+              <div className="flex items-center justify-between gap-2 px-1">
+                <span className="text-[11px] font-semibold text-[#8FA399]">
+                  Group {groupIndex + 1} ({groupCards.length})
+                </span>
+
+                {/* Classification Badges */}
+                {classification === 'RUMMY' && (
+                  <span className="px-2 py-0.5 text-[10px] font-black rounded-full bg-[#143325] text-[#52B788] border border-[#2D6A4F] flex items-center gap-0.5 shadow-sm">
+                    <span>✓</span>
+                    <span>RUMMY</span>
+                  </span>
+                )}
+
+                {classification === 'SECONDS' && (
+                  <span className="px-2 py-0.5 text-[10px] font-black rounded-full bg-[#162A3B] text-[#6BA4D9] border border-[#2B4E73] flex items-center gap-0.5 shadow-sm">
+                    <span>★</span>
+                    <span>SECONDS</span>
+                  </span>
+                )}
+
+                {classification === 'DUPLICATE SETS' && (
+                  <span className="px-2 py-0.5 text-[10px] font-black rounded-full bg-[#2D1B3B] text-[#B87FD9] border border-[#523269] flex items-center gap-0.5 shadow-sm">
+                    <span>✦</span>
+                    <span>DUPLICATE SETS</span>
+                  </span>
+                )}
+
+                {!classification && (
+                  <span className="px-2 py-0.5 text-[10px] font-medium rounded-full bg-[#141A17] text-[#6E7E76] border border-[#1E2622]">
+                    {groupCards.length >= 3 ? 'Invalid group' : 'Ungrouped'}
+                  </span>
+                )}
+              </div>
+
+              {/* Cards Row in this group */}
+              <div className="flex items-center -space-x-3 sm:-space-x-4 py-1 px-1 min-h-[95px] sm:min-h-[110px]">
+                {groupCards.map((card) => {
+                  const isSelected = selectedCardIds.has(card.id);
+                  return (
+                    <div
+                      key={card.id}
+                      onClick={() => handleCardClick(card.id)}
+                      className={`cursor-pointer transition-transform select-none ${
+                        isSelected ? '-translate-y-3 scale-105 z-30' : 'hover:-translate-y-1'
+                      }`}
+                    >
+                      <CardView
+                        card={card}
+                        wildJokerCard={wildJokerCard}
+                        isSelected={isSelected}
+                        size="md"
+                      />
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Move selected cards to this group */}
+              {selectedCount > 0 && !groupCardIds.every((id) => selectedCardIds.has(id)) && (
+                <button
+                  onClick={() => handleMoveSelectedToGroup(groupIndex)}
+                  className="w-full min-h-[30px] py-1 text-[10px] bg-[#141E19] hover:bg-[#1C2923] active:scale-95 text-[#DCE2DF] rounded-lg border border-[#23332B] transition flex items-center justify-center gap-1 cursor-pointer font-medium"
+                >
+                  <ArrowRightLeft className="w-2.5 h-2.5 text-[#D4AF37]" />
+                  <span>Move {selectedCount} here</span>
+                </button>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+};

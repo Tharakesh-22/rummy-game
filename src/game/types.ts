@@ -1,0 +1,198 @@
+export type Suit = 'S' | 'H' | 'D' | 'C' | 'JOKER';
+
+export type Rank =
+  | 'A'
+  | '2'
+  | '3'
+  | '4'
+  | '5'
+  | '6'
+  | '7'
+  | '8'
+  | '9'
+  | '10'
+  | 'J'
+  | 'Q'
+  | 'K'
+  | 'JOKER';
+
+export interface Card {
+  id: string; // Globally unique ID, e.g., "d0-H-7"
+  suit: Suit;
+  rank: Rank;
+  deckIndex: number;
+  isPrintedJoker: boolean;
+}
+
+export type JokerMode = 'HIDDEN' | 'OPEN';
+
+export type CombinationType = 'RUMMY' | 'SECONDS' | 'DUPLICATE SETS';
+
+export interface CombinationGroup {
+  type: CombinationType;
+  cards: Card[];
+  description?: string;
+}
+
+export interface HandEvaluationResult {
+  isValid13: boolean;
+  combinations: CombinationGroup[];
+  hasRummy: boolean;
+  hasSeconds: boolean;
+  ungroupedCards: Card[];
+  calculatedPoints: number;
+  failureReason?: string;
+}
+
+export interface PlayerScoreSummary {
+  playerId: string;
+  playerName: string;
+  hasRummy: boolean;
+  hasSeconds: boolean;
+  roundPoints: number;
+  totalPoints: number;
+  status: 'ACTIVE' | 'ELIMINATED';
+  hand: Card[];
+  combinations: CombinationGroup[];
+  ungroupedCards: Card[];
+  isWinner: boolean;
+  closingCard?: Card;
+}
+
+export interface RoundResult {
+  roundNumber: number;
+  winnerId: string | null;
+  winnerName: string;
+  isInvalidDeclaration?: boolean;
+  invalidDeclarerId?: string;
+  invalidDeclarerName?: string;
+  invalidReason?: string;
+  closingCard?: Card | null;
+  revealedWildJoker: Card | null;
+  playerScores: PlayerScoreSummary[];
+  eliminatedPlayerIds: string[];
+  finalWinnerId: string | null;
+}
+
+export type DeclarationUIState =
+  | 'NORMAL_PLAY'
+  | 'PLAYER_SELECTING_CLOSE_CARD'
+  | 'PLAYER_REVIEWING_DECLARATION'
+  | 'SERVER_VALIDATING_DECLARATION'
+  | 'VALID_DECLARATION'
+  | 'INVALID_DECLARATION'
+  | 'FINAL_HAND_REVIEW'
+  | 'ROUND_COMPLETE'
+  | 'MATCH_OVER';
+
+export interface GameSettings {
+  maxPlayers: number; // 2 to 6
+  jokerMode: JokerMode;
+  maxPointLimit: number; // e.g., 101, 201, 80
+  turnTimeoutSeconds: number; // e.g. 45 seconds (or 0 for untimed)
+}
+
+export type PlayerStatus = 'ACTIVE' | 'ELIMINATED';
+
+export interface Player {
+  id: string; // persistent player identifier
+  socketId: string;
+  name: string;
+  isHost: boolean;
+  isBot: boolean;
+  connected: boolean;
+  cards: Card[]; // Only populated for the requesting player or during round end!
+  cardCount: number;
+  totalPoints: number;
+  status: PlayerStatus;
+  hasDrawn: boolean;
+  groups?: Card[][]; // User's custom arranged groups for UI display
+}
+
+export type GamePhase =
+  | 'LOBBY'
+  | 'TURN_ORDER'
+  | 'DEALING'
+  | 'PLAYING'
+  | 'ROUND_END'
+  | 'MATCH_OVER';
+
+export interface HiddenJokerPlayerStatus {
+  rummyRevealed: boolean;
+  canDrawFromOpenPile: boolean;
+  wildJokerRevealedToPlayer: boolean;
+  hasDrawnThisTurn: boolean;
+}
+
+export interface HiddenJokerState {
+  openingPlayerId: string | null;
+  wildJokerPublic: boolean;
+  revealedByPlayerId?: string | null;
+  revealedByName?: string | null;
+  revealedCards?: Card[];
+  players: Record<string, HiddenJokerPlayerStatus>;
+}
+
+export interface TurnOrderEntry {
+  playerId: string;
+  playerName: string;
+  card: Card;
+  rankValue: number;
+  orderIndex: number;
+}
+
+export interface TurnOrderResult {
+  entries: TurnOrderEntry[];
+  determinedOrder: string[]; // player IDs in order of play
+  starterPlayerId: string;
+  starterPlayerName: string;
+}
+
+export interface RummyRevealEvent {
+  playerId: string;
+  playerName: string;
+  rummyCardIds: string[];
+  rummyCards: Card[];
+  wildJoker: Card;
+  alreadyDrawnThisTurn: boolean;
+  message?: string;
+}
+
+export interface ChatMessage {
+  id: string;
+  senderId: string;
+  senderName: string;
+  text: string;
+  timestamp: number;
+  isSystem?: boolean;
+}
+
+export interface GameRoomState {
+  roomCode: string;
+  phase: GamePhase;
+  settings: GameSettings;
+  deckCount: number;
+  players: Player[];
+  activePlayerIndex: number;
+  currentTurnPlayerId: string | null;
+  turnPhase: 'DRAW' | 'DISCARD'; // player must DRAW first, then DISCARD
+  drawPileCount: number;
+  discardPile: Card[];
+  wildJokerCard: Card | null; // null if HIDDEN until revealed!
+  isWildJokerHidden: boolean;
+  roundNumber: number;
+  openingPlayerId?: string | null;
+  baseTurnOrder?: string[];
+  roundTurnOrder?: string[];
+  hiddenJokerState?: HiddenJokerState;
+  turnOrderSelection?: TurnOrderResult | null;
+  lastAction?: {
+    type: 'DRAW_CLOSED' | 'DRAW_OPEN' | 'DISCARD' | 'DECLARE' | 'TIMEOUT';
+    playerId: string;
+    playerName: string;
+    card?: Card;
+    timestamp: number;
+  };
+  roundResult: RoundResult | null;
+  chatMessages: ChatMessage[];
+}

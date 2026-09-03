@@ -1,0 +1,6 @@
+{
+  "name": "13-Card Rummy Multiplayer",
+  "description": "Real-time multiplayer 13-card Rummy card game featuring RUMMY, SECONDS, and DUPLICATE SETS validation, Open and Hidden Joker modes, and elimination scoring.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

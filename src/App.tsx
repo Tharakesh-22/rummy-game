@@ -1,0 +1,345 @@
+import React, { useState, useEffect } from 'react';
+import { GameRoomState, GameSettings, RummyRevealEvent } from './game/types';
+import {
+  getSocket,
+  getOrCreatePlayerId,
+  getStoredPlayerName,
+  createRoomViaSocket,
+  joinRoomViaSocket,
+  addBotViaSocket,
+  startRoomViaSocket,
+  startNextRoundViaSocket,
+  drawCardViaSocket,
+  discardCardViaSocket,
+  declareHandViaSocket,
+  sendChatViaSocket,
+  requestRevealHiddenJokerViaSocket,
+  continueTurnOrderViaSocket,
+} from './socket';
+import { Lobby } from './components/Lobby';
+import { GameTable } from './components/GameTable';
+import { HandView } from './components/HandView';
+import { RoundEndModal } from './components/RoundEndModal';
+import { ScoreboardModal } from './components/ScoreboardModal';
+import { GameRulesModal } from './components/GameRulesModal';
+import { TestRunnerModal } from './components/TestRunnerModal';
+import { ChatPanel } from './components/ChatPanel';
+import { DeclarationFlowModal } from './components/DeclarationFlowModal';
+import { TurnOrderModal } from './components/TurnOrderModal';
+import { RummyRevealModal } from './components/RummyRevealModal';
+import { AlertCircle, WifiOff } from 'lucide-react';
+
+export default function App() {
+  const [myPlayerId] = useState<string>(getOrCreatePlayerId);
+  const [roomState, setRoomState] = useState<GameRoomState | null>(null);
+  const [isConnected, setIsConnected] = useState<boolean>(true);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  // Modals state
+  const [showScoreboard, setShowScoreboard] = useState<boolean>(false);
+  const [showRules, setShowRules] = useState<boolean>(false);
+  const [showTests, setShowTests] = useState<boolean>(false);
+  const [showChat, setShowChat] = useState<boolean>(false);
+  const [showRoundEnd, setShowRoundEnd] = useState<boolean>(false);
+  const [unreadChatCount, setUnreadChatCount] = useState<number>(0);
+  const [rummyRevealEvent, setRummyRevealEvent] = useState<RummyRevealEvent | null>(null);
+
+  // Multi-step declaration modal state
+  const [declarationModalOpen, setDeclarationModalOpen] = useState<boolean>(false);
+  const [initialClosingCardId, setInitialClosingCardId] = useState<string | null>(null);
+  const [isStartingNextRound, setIsStartingNextRound] = useState<boolean>(false);
+
+  // Initial room code from query params (e.g. ?room=A7K92P)
+  const [urlRoomCode, setUrlRoomCode] = useState<string>('');
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const code = params.get('room');
+    if (code) {
+      setUrlRoomCode(code.toUpperCase());
+    }
+
+    const socket = getSocket();
+
+    socket.on('connect', () => {
+      setIsConnected(true);
+      // Auto-reconnect if we were in a room
+      const currentCode = localStorage.getItem('rummy_current_room');
+      const savedName = getStoredPlayerName();
+      if (currentCode && savedName) {
+        joinRoomViaSocket(currentCode, savedName, myPlayerId);
+      }
+    });
+
+    socket.on('disconnect', () => {
+      setIsConnected(false);
+    });
+
+    socket.on('room:state', (state: GameRoomState) => {
+      setRoomState(state);
+      setIsStartingNextRound(false);
+      localStorage.setItem('rummy_current_room', state.roomCode);
+
+      // Auto show round end modal when round concludes
+      if (state.phase === 'ROUND_END' || state.phase === 'MATCH_OVER') {
+        setShowRoundEnd(true);
+        setDeclarationModalOpen(false);
+      } else if (state.phase === 'PLAYING') {
+        setShowRoundEnd(false);
+      }
+    });
+
+    socket.on('room:error', (data: { message: string }) => {
+      setIsStartingNextRound(false);
+      setErrorMessage(data.message);
+      setTimeout(() => setErrorMessage(null), 4000);
+    });
+
+    socket.on('game:error', (data: { message: string }) => {
+      setIsStartingNextRound(false);
+      setErrorMessage(data.message);
+      setTimeout(() => setErrorMessage(null), 4000);
+    });
+
+    socket.on('hiddenJoker:rummyRevealed', (event: RummyRevealEvent) => {
+      setRummyRevealEvent(event);
+    });
+
+    socket.on('hiddenJoker:revealRejected', (data: { message: string }) => {
+      setErrorMessage(data.message);
+      setTimeout(() => setErrorMessage(null), 4000);
+    });
+
+    return () => {
+      socket.off('connect');
+      socket.off('disconnect');
+      socket.off('room:state');
+      socket.off('room:error');
+      socket.off('game:error');
+      socket.off('hiddenJoker:rummyRevealed');
+      socket.off('hiddenJoker:revealRejected');
+    };
+  }, [myPlayerId]);
+
+  // Track unread chat messages when chat panel is closed
+  useEffect(() => {
+    if (roomState?.chatMessages) {
+      if (!showChat && roomState.chatMessages.length > 0) {
+        const lastMsg = roomState.chatMessages[roomState.chatMessages.length - 1];
+        if (!lastMsg.isSystem && lastMsg.senderId !== myPlayerId) {
+          setUnreadChatCount((prev) => prev + 1);
+        }
+      }
+    }
+  }, [roomState?.chatMessages?.length, showChat, myPlayerId]);
+
+  const handleOpenChat = () => {
+    setShowChat(!showChat);
+    if (!showChat) {
+      setUnreadChatCount(0);
+    }
+  };
+
+  const handleCreateRoom = (hostName: string, settings: GameSettings) => {
+    createRoomViaSocket(hostName, myPlayerId, settings);
+  };
+
+  const handleJoinRoom = (roomCode: string, playerName: string) => {
+    joinRoomViaSocket(roomCode, playerName, myPlayerId);
+  };
+
+  const handleAddBot = () => {
+    if (!roomState) return;
+    addBotViaSocket(roomState.roomCode);
+  };
+
+  const handleStartGame = () => {
+    if (!roomState) return;
+    startRoomViaSocket(roomState.roomCode, myPlayerId);
+  };
+
+  const handleStartNextRound = () => {
+    if (!roomState || isStartingNextRound) return;
+    setIsStartingNextRound(true);
+    startNextRoundViaSocket(roomState.roomCode, myPlayerId);
+    // Safety fallback timeout
+    setTimeout(() => {
+      setIsStartingNextRound(false);
+    }, 6000);
+  };
+
+  const handleDrawCard = (pile: 'closed' | 'open') => {
+    if (!roomState) return;
+    drawCardViaSocket(roomState.roomCode, myPlayerId, pile);
+  };
+
+  const handleDiscardCard = (cardId: string) => {
+    if (!roomState) return;
+    discardCardViaSocket(roomState.roomCode, myPlayerId, cardId);
+  };
+
+  const handleOpenDeclareFlow = (cardId?: string | null) => {
+    setInitialClosingCardId(cardId || null);
+    setDeclarationModalOpen(true);
+  };
+
+  const handleSubmitDeclaration = (closingCardId: string, customGroups: string[][]) => {
+    if (!roomState) return;
+    declareHandViaSocket(roomState.roomCode, myPlayerId, closingCardId, customGroups);
+  };
+
+  const handleSendMessage = (text: string) => {
+    if (!roomState) return;
+    sendChatViaSocket(roomState.roomCode, myPlayerId, text);
+  };
+
+  const handleLeaveRoom = () => {
+    localStorage.removeItem('rummy_current_room');
+    setRoomState(null);
+    window.location.href = window.location.pathname;
+  };
+
+  const myPlayer = roomState?.players.find((p) => p.id === myPlayerId);
+  const isHost = myPlayer?.isHost ?? false;
+  const isMyTurn = roomState?.currentTurnPlayerId === myPlayerId;
+
+  return (
+    <div className="w-full h-screen flex flex-col bg-[#0A0F0D] text-[#EAECEB] font-sans select-none overflow-hidden">
+      {/* Network Connection Warning */}
+      {!isConnected && (
+        <div className="bg-[#9E2A2B] text-white text-xs font-bold py-1.5 px-4 text-center flex items-center justify-center gap-2 z-50 animate-pulse border-b border-[#D4AF37]/30">
+          <WifiOff className="w-4 h-4" />
+          <span>Reconnecting to Rummy game server...</span>
+        </div>
+      )}
+
+      {/* Global Error Toast */}
+      {errorMessage && (
+        <div className="fixed top-4 left-1/2 -translate-x-1/2 z-50 bg-[#8C2526]/95 text-white font-semibold text-xs sm:text-sm py-2 px-4 rounded-xl shadow-2xl flex items-center gap-2 border border-[#D4AF37]/40 backdrop-blur">
+          <AlertCircle className="w-4 h-4 text-[#D4AF37]" />
+          <span>{errorMessage}</span>
+        </div>
+      )}
+
+      {/* Main View: Lobby or Active Game Table */}
+      {!roomState || roomState.phase === 'LOBBY' ? (
+        <Lobby
+          roomState={roomState}
+          myPlayerId={myPlayerId}
+          onCreateRoom={handleCreateRoom}
+          onJoinRoom={handleJoinRoom}
+          onAddBot={handleAddBot}
+          onStartGame={handleStartGame}
+          onOpenRules={() => setShowRules(true)}
+          onOpenTests={() => setShowTests(true)}
+          initialRoomCode={urlRoomCode}
+        />
+      ) : (
+        <div className="flex-1 flex flex-col h-full overflow-hidden">
+          {/* Virtual Card Table (Center) */}
+          <GameTable
+            roomState={roomState}
+            myPlayerId={myPlayerId}
+            onDrawCard={handleDrawCard}
+            onOpenScoreboard={() => setShowScoreboard(true)}
+            onOpenRules={() => setShowRules(true)}
+            onOpenTests={() => setShowTests(true)}
+            onToggleChat={handleOpenChat}
+            onLeaveRoom={handleLeaveRoom}
+            onOpenReviewTable={() => setShowRoundEnd(true)}
+            onStartNextRound={handleStartNextRound}
+            isStartingNextRound={isStartingNextRound}
+            unreadChatCount={unreadChatCount}
+          />
+
+          {/* Player Hand Tray (Bottom) */}
+          {myPlayer && (
+            <HandView
+              cards={myPlayer.cards}
+              wildJokerCard={roomState.wildJokerCard}
+              isMyTurn={isMyTurn}
+              turnPhase={roomState.turnPhase}
+              roundNumber={roomState.roundNumber}
+              hiddenJokerMode={roomState.settings.jokerMode === 'HIDDEN'}
+              isWildJokerHidden={roomState.isWildJokerHidden}
+              hasRevealedRummy={roomState.hiddenJokerState?.players?.[myPlayerId]?.rummyRevealed}
+              isOpeningPlayer={myPlayerId === (roomState.openingPlayerId || roomState.hiddenJokerState?.openingPlayerId)}
+              onDiscard={handleDiscardCard}
+              onDeclare={handleOpenDeclareFlow}
+              onRevealHiddenJoker={() => requestRevealHiddenJokerViaSocket(roomState.roomCode, myPlayerId)}
+            />
+          )}
+        </div>
+      )}
+
+      {/* Turn Order Mini-Game Modal */}
+      {roomState && roomState.phase === 'TURN_ORDER' && roomState.turnOrderSelection && (
+        <TurnOrderModal
+          selection={roomState.turnOrderSelection}
+          players={roomState.players}
+          myPlayerId={myPlayerId}
+          isHost={isHost}
+          onContinue={() => continueTurnOrderViaSocket(roomState.roomCode, myPlayerId)}
+        />
+      )}
+
+      {/* Rummy Reveal Wild Joker Celebration Modal */}
+      {rummyRevealEvent && (
+        <RummyRevealModal
+          event={rummyRevealEvent}
+          myPlayerId={myPlayerId}
+          onClose={() => setRummyRevealEvent(null)}
+        />
+      )}
+
+      {/* Multi-Step Declaration Flow Modal */}
+      {declarationModalOpen && myPlayer && (
+        <DeclarationFlowModal
+          isOpen={declarationModalOpen}
+          cards={myPlayer.cards}
+          wildJokerCard={roomState?.wildJokerCard || null}
+          initialSelectedCardId={initialClosingCardId}
+          onClose={() => setDeclarationModalOpen(false)}
+          onSubmitDeclaration={handleSubmitDeclaration}
+        />
+      )}
+
+      {/* Scoreboard Modal */}
+      {showScoreboard && roomState && (
+        <ScoreboardModal
+          roomState={roomState}
+          myPlayerId={myPlayerId}
+          onClose={() => setShowScoreboard(false)}
+        />
+      )}
+
+      {/* Round End Modal */}
+      {showRoundEnd && roomState?.roundResult && (
+        <RoundEndModal
+          roundResult={roomState.roundResult}
+          myPlayerId={myPlayerId}
+          isHost={isHost}
+          isStartingNextRound={isStartingNextRound}
+          onStartNextRound={handleStartNextRound}
+          onClose={() => setShowRoundEnd(false)}
+        />
+      )}
+
+      {/* Game Rules Modal */}
+      {showRules && <GameRulesModal onClose={() => setShowRules(false)} />}
+
+      {/* Verification Automated Tests Modal */}
+      {showTests && <TestRunnerModal onClose={() => setShowTests(false)} />}
+
+      {/* Live Chat Panel */}
+      {showChat && roomState && (
+        <ChatPanel
+          messages={roomState.chatMessages}
+          myPlayerId={myPlayerId}
+          onSendMessage={handleSendMessage}
+          onClose={() => setShowChat(false)}
+        />
+      )}
+    </div>
+  );
+}
