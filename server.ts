@@ -63,8 +63,10 @@ async function startServer() {
     socket.on(
       'room:join',
       (data: { roomCode: string; playerName: string; playerId: string }) => {
+        const normalizedCode = data.roomCode.toUpperCase();
+        socket.join(normalizedCode);
         const result = roomManager.joinRoom(
-          data.roomCode,
+          normalizedCode,
           data.playerName,
           data.playerId,
           socket.id
@@ -83,6 +85,7 @@ async function startServer() {
           data.playerId,
           data.settings
         );
+        socket.join(created.roomCode);
         roomManager.joinRoom(created.roomCode, data.hostName, data.playerId, socket.id);
         socket.emit('room:created', { roomCode: created.roomCode });
       }
@@ -195,11 +198,30 @@ async function startServer() {
       roomManager.addChatMessage(data.roomCode, data.senderId, data.text);
     });
 
-    const handleRevealHiddenJoker = (data: { roomCode: string; playerId: string }) => {
-      const result = roomManager.revealHiddenJoker(data.roomCode, data.playerId);
+    const handleRevealHiddenJoker = (data: {
+      roomCode: string;
+      playerId: string;
+      cardIds?: string[];
+      rummyCardIds?: string[];
+    }) => {
+      const cardIds = data.cardIds || data.rummyCardIds;
+      console.log(
+        `[server] handleRevealHiddenJoker: room=${data.roomCode}, player=${data.playerId}, cardIds=`,
+        cardIds
+      );
+      const result = roomManager.revealHiddenJoker(data.roomCode, data.playerId, cardIds);
       if (!result.success) {
+        console.warn(
+          `[server] handleRevealHiddenJoker rejected for ${data.playerId}: ${result.error}`
+        );
         socket.emit('hiddenJoker:revealRejected', { message: result.error });
         socket.emit('game:error', { message: result.error });
+      } else {
+        console.log(`[server] handleRevealHiddenJoker succeeded for ${data.playerId}`);
+        socket.emit('hiddenJoker:revealAccepted', {
+          success: true,
+          rummyCardIds: result.rummyCards?.map((c) => c.id),
+        });
       }
     };
 

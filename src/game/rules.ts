@@ -74,7 +74,7 @@ export const RANK_VALUE_MAP: Record<Rank, number> = {
  * Joker = 0
  */
 export function getCardPointValue(card: Card, wildJokerCard?: Card | null): number {
-  if (card.isPrintedJoker) return 0;
+  if (isPrintedJoker(card)) return 0;
   if (wildJokerCard && isCardWildJoker(card, wildJokerCard)) return 0;
   switch (card.rank) {
     case 'A':
@@ -105,18 +105,45 @@ export function getCardPointValue(card: Card, wildJokerCard?: Card | null): numb
 }
 
 /**
+ * Checks whether a card is a Printed Joker (physical Joker card).
+ */
+export function isPrintedJoker(card: Card | null | undefined): boolean {
+  if (!card) return false;
+  return card.isPrintedJoker === true || card.suit === 'JOKER' || card.rank === 'JOKER';
+}
+
+/**
+ * Returns the authoritative effective Wild Joker rank.
+ * Rule:
+ * If the selected Wild Joker card is a normal card (e.g. 7♥), effective rank is '7'.
+ * If the selected Wild Joker card is itself a Printed Joker, ACE becomes the Wild Joker rank.
+ */
+export function getEffectiveWildJokerRank(wildJokerCard: Card | null | undefined): Rank | null {
+  if (!wildJokerCard) return null;
+  if (isPrintedJoker(wildJokerCard)) {
+    return 'A'; // When a printed joker is selected as wild joker, ACE becomes the wild joker rank
+  }
+  return wildJokerCard.rank;
+}
+
+/**
+ * Checks whether a natural card matches the effective wild joker rank.
+ */
+export function isCardWildRank(card: Card, wildJokerCard: Card | null | undefined): boolean {
+  if (isPrintedJoker(card)) return false;
+  const effectiveRank = getEffectiveWildJokerRank(wildJokerCard);
+  if (!effectiveRank) return false;
+  return card.rank === effectiveRank;
+}
+
+/**
  * Determines whether a card acts as a Joker (either printed joker or matching wild rank).
  * If the selected wild joker is itself a printed joker, standard Indian Rummy rules dictate
  * that Aces of all suits act as wild jokers.
  */
 export function isCardWildJoker(card: Card, wildJokerCard: Card | null | undefined): boolean {
-  if (card.isPrintedJoker) return true;
-  if (!wildJokerCard) return false;
-  if (wildJokerCard.isPrintedJoker) {
-    // If wild joker drawn is a printed joker, all Aces are wild jokers
-    return card.rank === 'A';
-  }
-  return card.rank === wildJokerCard.rank;
+  if (isPrintedJoker(card)) return true;
+  return isCardWildRank(card, wildJokerCard);
 }
 
 export const GAME_RULES_CONFIG = {

@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { RoundResult, Card } from '../game/types';
 import { CardView } from './CardView';
+import { isPrintedJoker, getEffectiveWildJokerRank } from '../game/rules';
 import confetti from 'canvas-confetti';
 import {
   Trophy,
@@ -129,7 +130,9 @@ export const RoundEndModal: React.FC<RoundEndModalProps> = ({
                 <div className="flex items-center gap-1.5 px-2.5 py-1 bg-[#0A0F0D] border border-[#1E2B23] rounded-lg">
                   <span>Wild Joker:</span>
                   <strong className="text-[#D4AF37] font-bold">
-                    {roundResult.revealedWildJoker.rank} of {roundResult.revealedWildJoker.suit}
+                    {isPrintedJoker(roundResult.revealedWildJoker)
+                      ? 'Printed Joker (Wild: ACE)'
+                      : `${roundResult.revealedWildJoker.rank} of ${roundResult.revealedWildJoker.suit}`}
                   </strong>
                 </div>
               )}

@@ -4,6 +4,7 @@ import { CardView } from './CardView';
 import { classifyCombination } from '../game/combinationValidator';
 import { RANK_VALUE_MAP } from '../game/rules';
 import { findNaturalRummy } from '../game/rummyDetector';
+import { SelectRummyModal } from './SelectRummyModal';
 import {
   ArrowRightLeft,
   Sparkles,
@@ -31,7 +32,7 @@ interface HandViewProps {
   isOpeningPlayer?: boolean;
   onDiscard: (cardId: string) => void;
   onDeclare: (initialClosingCardId?: string | null) => void;
-  onRevealHiddenJoker?: () => void;
+  onRevealHiddenJoker?: (cardIds: string[]) => void;
 }
 
 export const HandView: React.FC<HandViewProps> = ({
@@ -54,6 +55,8 @@ export const HandView: React.FC<HandViewProps> = ({
   const [cardGroups, setCardGroups] = useState<string[][]>([]);
   // User prompt / hint message for actions like Show Joker
   const [hintMessage, setHintMessage] = useState<string | null>(null);
+  // Modal for selecting exactly 3 cards for natural Rummy reveal
+  const [showSelectRummyModal, setShowSelectRummyModal] = useState(false);
   // Track previous round number to reset groups when round changes
   const lastRoundRef = useRef<number>(roundNumber);
 
@@ -132,7 +135,15 @@ export const HandView: React.FC<HandViewProps> = ({
   };
 
   const handleShowWildJokerClick = () => {
-    if (isMyTurn && turnPhase === 'DISCARD') {
+    if (!isMyTurn) {
+      setHintMessage(
+        'You can only show your Rummy and reveal the Wild Joker during your turn before drawing.'
+      );
+      setTimeout(() => setHintMessage(null), 5000);
+      return;
+    }
+
+    if (turnPhase === 'DISCARD') {
       setHintMessage(
         'You have already drawn a card this turn. You can only reveal the Wild Joker before drawing. Please wait for your next turn.'
       );
@@ -140,16 +151,22 @@ export const HandView: React.FC<HandViewProps> = ({
       return;
     }
 
-    if (naturalRummy) {
-      if (onRevealHiddenJoker) {
-        onRevealHiddenJoker();
-      }
-    } else {
-      setHintMessage(
-        'To reveal the Wild Joker, you must have a valid natural Rummy (pure sequence of 3+ consecutive cards in the same suit) in your hand.'
-      );
-      setTimeout(() => setHintMessage(null), 5000);
+    // Open the 3-card natural Rummy selection modal
+    setShowSelectRummyModal(true);
+  };
+
+  // Close Rummy selection modal if player already revealed rummy
+  useEffect(() => {
+    if (hasRevealedRummy) {
+      setShowSelectRummyModal(false);
     }
+  }, [hasRevealedRummy]);
+
+  const handleConfirmSelectRummy = (cardIds: string[]) => {
+    if (onRevealHiddenJoker) {
+      onRevealHiddenJoker(cardIds);
+    }
+    setShowSelectRummyModal(false);
   };
 
   const handleClearSelection = () => {
@@ -531,6 +548,16 @@ export const HandView: React.FC<HandViewProps> = ({
           );
         })}
       </div>
+
+      {/* Select 3-Card Natural Rummy Modal */}
+      {showSelectRummyModal && (
+        <SelectRummyModal
+          cards={cards}
+          wildJokerCard={wildJokerCard}
+          onClose={() => setShowSelectRummyModal(false)}
+          onConfirm={handleConfirmSelectRummy}
+        />
+      )}
     </div>
   );
 };

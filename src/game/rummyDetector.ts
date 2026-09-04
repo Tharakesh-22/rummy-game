@@ -199,3 +199,100 @@ export function findAllNaturalRummys(
   const first = findNaturalRummy(hand, wildJokerCard);
   return first ? [first] : [];
 }
+
+/**
+ * Server-Authoritative 3-Card Natural Rummy Validator
+ *
+ * Validates that:
+ * 1. Exactly 3 card IDs are provided.
+ * 2. No duplicates.
+ * 3. All 3 cards exist in the player's server-side hand.
+ * 4. Natural cards only (NO printed Joker, NO Wild Joker).
+ * 5. All 3 cards have the same suit.
+ * 6. Ranks are consecutive:
+ *    - A-2-3 is valid (low Ace)
+ *    - Q-K-A is valid (high Ace)
+ *    - K-A-2 is INVALID
+ */
+export function validateNaturalRummy3Cards(
+  cardIds: string[],
+  playerHand: Card[],
+  secretWildJoker?: Card | null
+): { valid: boolean; error?: string; cards?: Card[] } {
+  if (!Array.isArray(cardIds) || cardIds.length !== 3) {
+    return {
+      valid: false,
+      error: 'You must select exactly 3 natural cards that form a valid Rummy.',
+    };
+  }
+
+  const uniqueIds = new Set(cardIds);
+  if (uniqueIds.size !== 3) {
+    return {
+      valid: false,
+      error: 'Duplicate cards selected.',
+    };
+  }
+
+  const selectedCards: Card[] = [];
+  for (const id of cardIds) {
+    const card = playerHand.find((c) => c.id === id);
+    if (!card) {
+      return {
+        valid: false,
+        error: 'One or more selected cards do not exist in your hand.',
+      };
+    }
+    selectedCards.push(card);
+  }
+
+  for (const card of selectedCards) {
+    if (card.isPrintedJoker || card.suit === 'JOKER' || card.rank === 'JOKER') {
+      return {
+        valid: false,
+        error: 'Printed Jokers cannot be part of a natural Rummy.',
+      };
+    }
+    if (isCardWildJoker(card, secretWildJoker)) {
+      return {
+        valid: false,
+        error: 'The Wild Joker card cannot be used in a natural Rummy for Hidden Joker reveal.',
+      };
+    }
+  }
+
+  const targetSuit = selectedCards[0].suit;
+  if (selectedCards[1].suit !== targetSuit || selectedCards[2].suit !== targetSuit) {
+    return {
+      valid: false,
+      error: 'All 3 cards must be of the same suit.',
+    };
+  }
+
+  // Check consecutive ranks (Ace low: 1-2-3 or Ace high: 12-13-14, K-A-2 invalid)
+  const lowRanks = selectedCards.map((c) => RANK_VALUE_MAP[c.rank]).sort((a, b) => a - b);
+  const isConsecutive = (ranks: number[]) =>
+    ranks[1] === ranks[0] + 1 && ranks[2] === ranks[1] + 1;
+
+  let validConsecutive = isConsecutive(lowRanks);
+
+  if (!validConsecutive && selectedCards.some((c) => c.rank === 'A')) {
+    const highRanks = selectedCards
+      .map((c) => (c.rank === 'A' ? 14 : RANK_VALUE_MAP[c.rank]))
+      .sort((a, b) => a - b);
+    validConsecutive = isConsecutive(highRanks);
+  }
+
+  if (!validConsecutive) {
+    return {
+      valid: false,
+      error: 'The selected cards do not form a consecutive sequence (e.g. 2-3-4, A-2-3, or Q-K-A). Wraparound sequences like K-A-2 are not allowed.',
+    };
+  }
+
+  return {
+    valid: true,
+    cards: selectedCards,
+  };
+}
+

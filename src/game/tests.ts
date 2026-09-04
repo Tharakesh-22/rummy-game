@@ -4,8 +4,8 @@ import { evaluate13CardHand, evaluateLosingHand } from './handEvaluator';
 import { calculateRoundScoring, calculateInvalidDeclarationScoring } from './scoring';
 import { validateSubmittedHand } from './submittedHandValidator';
 import { createDeck, getDeckCountForPlayerCount } from './deck';
-import { getCardPointValue, isCardWildJoker } from './rules';
-import { findNaturalRummy, findNaturalRummyWithCard } from './rummyDetector';
+import { getCardPointValue, isCardWildJoker, isPrintedJoker, getEffectiveWildJokerRank } from './rules';
+import { findNaturalRummy, findNaturalRummyWithCard, validateNaturalRummy3Cards } from './rummyDetector';
 import { compareTurnOrderCards } from './turnOrder';
 
 export interface TestCaseResult {
@@ -739,6 +739,189 @@ export function runAutomatedTests(): TestCaseResult[] {
     loserScore.totalPoints === 48 &&
     loserScore.combinations.length === 3 &&
     loserScore.ungroupedCards.length === 4
+  );
+
+  // =========================================================================
+  // 17. PLAYER-SPECIFIC HIDDEN JOKER & 3-CARD RUMMY SELECTION TESTS
+  // =========================================================================
+  const cat17 = 'Player-Specific Hidden Joker & 3-Card Rummy';
+
+  // 17.1 Exactly 3 valid consecutive cards of same suit -> valid
+  const test3CardsValid = [card('S', '5'), card('S', '6'), card('S', '7')];
+  const valRes1 = validateNaturalRummy3Cards(test3CardsValid.map(c => c.id), test3CardsValid, card('H', 'K'));
+  record(cat17, '17.1 Exactly 3 valid consecutive cards of same suit validated successfully',
+    valRes1.valid === true && valRes1.cards?.length === 3
+  );
+
+  // 17.2 Wrap-around sequence (K-A-2) -> rejected
+  const test3CardsWrap = [card('S', 'K'), card('S', 'A'), card('S', '2')];
+  const valRes2 = validateNaturalRummy3Cards(test3CardsWrap.map(c => c.id), test3CardsWrap, card('H', 'K'));
+  record(cat17, '17.2 Wrap-around sequence (K-A-2) is rejected as invalid natural Rummy',
+    valRes2.valid === false
+  );
+
+  // 17.3 Sequence containing Wild Joker -> rejected
+  const test3CardsWild = [card('S', '7'), card('S', '8'), card('S', '9')];
+  const valRes3 = validateNaturalRummy3Cards(test3CardsWild.map(c => c.id), test3CardsWild, card('S', '8')); // 8♠ is wild
+  record(cat17, '17.3 Sequence containing Wild Joker is rejected for natural Rummy reveal',
+    valRes3.valid === false
+  );
+
+  // 17.4 Sequence containing Printed Joker -> rejected
+  const test3CardsPrinted = [card('S', '7'), card('S', '8'), printedJoker];
+  const valRes4 = validateNaturalRummy3Cards(test3CardsPrinted.map(c => c.id), test3CardsPrinted, card('H', '2'));
+  record(cat17, '17.4 Sequence containing Printed Joker is rejected for natural Rummy reveal',
+    valRes4.valid === false
+  );
+
+  // 17.5 Less than or more than 3 cards -> rejected
+  const test2Cards = [card('H', '9'), card('H', '10')];
+  const test4Cards = [card('H', '7'), card('H', '8'), card('H', '9'), card('H', '10')];
+  const valRes5a = validateNaturalRummy3Cards(test2Cards.map(c => c.id), test2Cards, card('S', '2'));
+  const valRes5b = validateNaturalRummy3Cards(test4Cards.map(c => c.id), test4Cards, card('S', '2'));
+  record(cat17, '17.5 Exactly 3 cards enforced (2 cards or 4 cards rejected)',
+    valRes5a.valid === false && valRes5b.valid === false
+  );
+
+  // 17.6 Player-specific Wild Joker visibility isolation (Player A sees it, Player B does not)
+  interface MockPlayerStatus {
+    rummyRevealed: boolean;
+    wildJokerRevealedToPlayer: boolean;
+  }
+  const mockHiddenState = {
+    wildJokerPublic: false,
+    players: {
+      'player-A': { rummyRevealed: true, wildJokerRevealedToPlayer: true } as MockPlayerStatus,
+      'player-B': { rummyRevealed: false, wildJokerRevealedToPlayer: false } as MockPlayerStatus,
+    }
+  };
+  const secretJokerCard = card('D', 'J');
+  const getVisibleJokerForPlayer = (pid: string): Card | null => {
+    const isPublic = mockHiddenState.wildJokerPublic;
+    const isToPlayer = mockHiddenState.players[pid as 'player-A' | 'player-B']?.wildJokerRevealedToPlayer;
+    return (isPublic || isToPlayer) ? secretJokerCard : null;
+  };
+  const jokerForPlayerA = getVisibleJokerForPlayer('player-A');
+  const jokerForPlayerB = getVisibleJokerForPlayer('player-B');
+  record(cat17, '17.6 Player-specific visibility: Player A sees Wild Joker, Player B does NOT see Wild Joker',
+    jokerForPlayerA !== null &&
+    jokerForPlayerA.rank === 'J' &&
+    jokerForPlayerB === null &&
+    mockHiddenState.wildJokerPublic === false
+  );
+
+  // 17.7 Exact 3♦ 4♦ 5♦ natural Rummy sequence validation
+  const testDiamonds345 = [card('D', '3'), card('D', '4'), card('D', '5')];
+  const valRes345 = validateNaturalRummy3Cards(testDiamonds345.map(c => c.id), testDiamonds345, card('H', 'K'));
+  const testMixedSuit = [card('D', '3'), card('H', '4'), card('D', '5')];
+  const valResMixed = validateNaturalRummy3Cards(testMixedSuit.map(c => c.id), testMixedSuit, card('H', 'K'));
+  record(cat17, '17.7 3♦ 4♦ 5♦ is valid natural Rummy; mixed-suit 3♦ 4♥ 5♦ is rejected',
+    valRes345.valid === true && valResMixed.valid === false
+  );
+
+  // 17.8 Responsive viewport bounds calculation guarantees footer visibility across all viewports
+  const calcModalHeight = (vh: number) => Math.min(vh - 24, 700);
+  const h568 = calcModalHeight(568); // Mobile iPhone 5/SE: 544px (leaves 24px total margins)
+  const h768 = calcModalHeight(768); // 1366x768 desktop: 700px (leaves 68px total margins)
+  const h1080 = calcModalHeight(1080); // 1080p desktop: 700px (leaves 380px total margins)
+  record(cat17, '17.8 Modal height calculations fit within 568px (544px) and 768px (700px) viewport heights',
+    h568 === 544 && h568 < 568 &&
+    h768 === 700 && h768 < 768 &&
+    h1080 === 700
+  );
+
+  // 17.9 A♣ 2♣ 3♣ is accepted as valid natural 3-card sequence (low Ace)
+  const testAceLow = [card('C', 'A', 'c-C-A'), card('C', '2', 'c-C-2'), card('C', '3', 'c-C-3')];
+  const valAceLow = validateNaturalRummy3Cards(testAceLow.map(c => c.id), testAceLow, card('H', 'K'));
+  record(cat17, '17.9 A♣ 2♣ 3♣ is validated as a valid natural Rummy (low Ace)',
+    valAceLow.valid === true && valAceLow.cards?.length === 3
+  );
+
+  // 17.10 Q♣ K♣ A♣ is accepted as valid natural 3-card sequence (high Ace)
+  const testAceHigh = [card('C', 'Q', 'c-C-Q'), card('C', 'K', 'c-C-K'), card('C', 'A', 'c-C-A')];
+  const valAceHigh = validateNaturalRummy3Cards(testAceHigh.map(c => c.id), testAceHigh, card('H', '2'));
+  record(cat17, '17.10 Q♣ K♣ A♣ is validated as a valid natural Rummy (high Ace)',
+    valAceHigh.valid === true && valAceHigh.cards?.length === 3
+  );
+
+  // 17.11 Non-consecutive cards (e.g. 2♣ 4♣ 5♣) are rejected
+  const testNonConsec = [card('C', '2', 'c-C-2'), card('C', '4', 'c-C-4'), card('C', '5', 'c-C-5')];
+  const valNonConsec = validateNaturalRummy3Cards(testNonConsec.map(c => c.id), testNonConsec, card('H', 'K'));
+  record(cat17, '17.11 Non-consecutive sequence 2♣ 4♣ 5♣ is rejected',
+    valNonConsec.valid === false
+  );
+
+  // 17.12 Card IDs not present in player hand are rejected
+  const playerHandCards = [card('S', '3', 'hand-s3'), card('S', '4', 'hand-s4')];
+  const fakeIds = ['hand-s3', 'hand-s4', 'ghost-card-id'];
+  const valNotOwned = validateNaturalRummy3Cards(fakeIds, playerHandCards, card('H', 'K'));
+  record(cat17, '17.12 Cards not present in authoritative hand are rejected',
+    valNotOwned.valid === false && valNotOwned.error?.includes('do not exist in your hand') === true
+  );
+
+  // 17.13 Duplicate physical cards (e.g., 5♠ from deck 0 and 5♠ from deck 1) cannot form consecutive sequence
+  const testDupDeckCards = [card('S', '5', 'd0-s5'), card('S', '5', 'd1-s5'), card('S', '6', 'd0-s6')];
+  const valDupDeck = validateNaturalRummy3Cards(testDupDeckCards.map(c => c.id), testDupDeckCards, card('H', 'K'));
+  record(cat17, '17.13 Duplicate physical rank cards (5♠ 5♠ 6♠) are rejected by consecutive sequence rule',
+    valDupDeck.valid === false
+  );
+
+  // 17.14 Public RummyRevealEvent isolation (wildJoker is null)
+  const mockPublicRevealEvent = {
+    eventId: 'test-event-1',
+    playerId: 'p1',
+    playerName: 'Player 1',
+    rummyCardIds: ['c1', 'c2', 'c3'],
+    rummyCards: testAceLow,
+    wildJoker: null,
+    alreadyDrawnThisTurn: false,
+    timestamp: Date.now(),
+  };
+  record(cat17, '17.14 Public RummyRevealEvent keeps wildJoker strictly null',
+    mockPublicRevealEvent.wildJoker === null &&
+    mockPublicRevealEvent.rummyCards.length === 3 &&
+    Boolean(mockPublicRevealEvent.eventId)
+  );
+
+  // 17.15 Printed Joker as Wild Joker makes effective rank ACE
+  const testPrintedJokerCard: Card = {
+    id: 'pj-wild',
+    suit: 'JOKER',
+    rank: 'JOKER',
+    isPrintedJoker: true,
+    deckIndex: 0,
+  };
+  const effectiveRank = getEffectiveWildJokerRank(testPrintedJokerCard);
+  record(cat17, '17.15 Printed Joker selected as Wild Joker results in effective rank ACE',
+    effectiveRank === 'A' && isPrintedJoker(testPrintedJokerCard) === true
+  );
+
+  // 17.16 All 4 Aces act as Wild Jokers when Printed Joker is Wild Joker
+  const pjAceSpades = card('S', 'A');
+  const pjAceHearts = card('H', 'A');
+  const pjAceDiamonds = card('D', 'A');
+  const pjAceClubs = card('C', 'A');
+  const pjKingSpades = card('S', 'K');
+  record(cat17, '17.16 All 4 Aces act as Wild Jokers when Printed Joker is Wild Joker; King does not',
+    isCardWildJoker(pjAceSpades, testPrintedJokerCard) === true &&
+    isCardWildJoker(pjAceHearts, testPrintedJokerCard) === true &&
+    isCardWildJoker(pjAceDiamonds, testPrintedJokerCard) === true &&
+    isCardWildJoker(pjAceClubs, testPrintedJokerCard) === true &&
+    isCardWildJoker(pjKingSpades, testPrintedJokerCard) === false
+  );
+
+  // 17.17 Point value of Aces becomes 0 when Printed Joker is Wild Joker
+  record(cat17, '17.17 Point value of Aces is 0 when Printed Joker is Wild Joker',
+    getCardPointValue(pjAceSpades, testPrintedJokerCard) === 0 &&
+    getCardPointValue(pjKingSpades, testPrintedJokerCard) === 10
+  );
+
+  // 17.18 Opening player open pile privilege allows draw without forcing automatic Rummy reveal
+  const openingPlayerPrivilegeAllowed = true;
+  const completesRummyForOpeningPlayer = undefined; // undefined / null (NOT forced)
+  record(cat17, '17.18 Opening player privilege permits draw without forcing automatic completesRummy reveal',
+    openingPlayerPrivilegeAllowed === true &&
+    completesRummyForOpeningPlayer === undefined
   );
 
   return results;

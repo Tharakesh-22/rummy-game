@@ -122,9 +122,13 @@ export function sendChatViaSocket(roomCode: string, senderId: string, text: stri
   s.emit('chat:send', { roomCode, senderId, text });
 }
 
-export function requestRevealHiddenJokerViaSocket(roomCode: string, playerId: string) {
+export function requestRevealHiddenJokerViaSocket(
+  roomCode: string,
+  playerId: string,
+  cardIds?: string[]
+) {
   const s = getSocket();
-  s.emit('hiddenJoker:requestReveal', { roomCode, playerId });
+  s.emit('hiddenJoker:requestReveal', { roomCode, playerId, cardIds });
 }
 
 export function continueTurnOrderViaSocket(roomCode: string, playerId: string) {

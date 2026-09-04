@@ -119,10 +119,15 @@ export type GamePhase =
 
 export interface HiddenJokerPlayerStatus {
   rummyRevealed: boolean;
+  rummyCardIds?: string[];
+  rummyCards?: Card[];
   canDrawFromOpenPile: boolean;
   wildJokerRevealedToPlayer: boolean;
+  wildJokerVisibleToSelf?: boolean;
   hasDrawnThisTurn: boolean;
   openingTurnOpenPilePrivilegeUsed?: boolean;
+  hasViewedHiddenJokerThisRound?: boolean;
+  openPileRummyUsedThisRound?: boolean;
 }
 
 export interface HiddenJokerState {
@@ -150,12 +155,14 @@ export interface TurnOrderResult {
 }
 
 export interface RummyRevealEvent {
+  eventId?: string;
   playerId: string;
   playerName: string;
   rummyCardIds: string[];
   rummyCards: Card[];
   wildJoker: Card | null;
   alreadyDrawnThisTurn: boolean;
+  timestamp?: number;
   message?: string;
 }
 

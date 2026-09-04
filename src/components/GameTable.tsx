@@ -1,7 +1,7 @@
 import React from 'react';
 import { GameRoomState, Player, Card } from '../game/types';
 import { CardView } from './CardView';
-import { SUIT_SYMBOLS } from '../game/rules';
+import { SUIT_SYMBOLS, isPrintedJoker, getEffectiveWildJokerRank } from '../game/rules';
 import { findNaturalRummyWithCard } from '../game/rummyDetector';
 import {
   Users,
@@ -229,6 +229,12 @@ export const GameTable: React.FC<GameTableProps> = ({
                 </span>
               )}
 
+              {roomState.hiddenJokerState?.players?.[player.id]?.rummyRevealed && (
+                <span className="text-[8px] px-1.5 py-0.2 bg-[#14281E] border border-[#2D6A4F] text-[#74C69D] font-extrabold rounded-full mt-0.5 shadow">
+                  RUMMY
+                </span>
+              )}
+
               {isEliminated && (
                 <span className="text-[8px] sm:text-[9px] font-extrabold uppercase text-[#E05252] mt-0.5 flex items-center gap-0.5">
                   <Skull className="w-2.5 h-2.5" />
@@ -330,15 +336,20 @@ export const GameTable: React.FC<GameTableProps> = ({
                   </span>
                 </div>
               ) : roomState.wildJokerCard ? (
-                <div id="wild-joker-open" className="relative select-none">
+                <div id="wild-joker-open" className="relative select-none flex flex-col items-center">
                   <CardView
                     card={roomState.wildJokerCard}
                     isWildJokerCard
                     size="md"
                   />
-                  {roomState.hiddenJokerState?.revealedByName && (
-                    <span className="absolute -bottom-2.5 left-1/2 -translate-x-1/2 whitespace-nowrap text-[8px] px-1.5 py-0.2 bg-[#14281E] border border-[#2D6A4F] text-[#52B788] font-bold rounded-full shadow">
-                      by {roomState.hiddenJokerState.revealedByName}
+                  {isPrintedJoker(roomState.wildJokerCard) && (
+                    <div className="mt-1 px-1.5 py-0.5 bg-[#2B2008] border border-[#D4AF37] text-[#D4AF37] text-[8px] font-black rounded-md uppercase tracking-wider text-center">
+                      Wild: ACE
+                    </div>
+                  )}
+                  {roomState.settings.jokerMode === 'HIDDEN' && !roomState.hiddenJokerState?.wildJokerPublic && (
+                    <span className="absolute -bottom-2.5 left-1/2 -translate-x-1/2 whitespace-nowrap text-[7.5px] px-1.5 py-0.2 bg-[#14281E] border border-[#2D6A4F] text-[#74C69D] font-bold rounded-full shadow">
+                      For You Only
                     </span>
                   )}
                 </div>
@@ -348,10 +359,12 @@ export const GameTable: React.FC<GameTableProps> = ({
                 </div>
               )}
 
-              <span className="text-[9px] sm:text-[10px] text-[#8FA399] font-medium text-center">
+              <span className="text-[9px] sm:text-[10px] text-[#8FA399] font-medium text-center max-w-[110px] leading-tight">
                 {roomState.isWildJokerHidden
                   ? 'Secret on server'
-                  : `Rank ${roomState.wildJokerCard?.rank} is Wild`}
+                  : isPrintedJoker(roomState.wildJokerCard)
+                  ? 'ACE is Wild Joker (All Aces)'
+                  : `Rank ${getEffectiveWildJokerRank(roomState.wildJokerCard)} is Wild`}
               </span>
             </div>
 

@@ -9,6 +9,7 @@ import {
   CombinationGroup,
   HiddenJokerState,
   TurnOrderResult,
+  RummyRevealEvent,
 } from '../src/game/types';
 import { dealCards } from '../src/game/deck';
 import { evaluate13CardHand } from '../src/game/handEvaluator';
@@ -19,8 +20,8 @@ import {
   PlayerSubmissionData,
 } from '../src/game/scoring';
 import { validateSubmittedHand, SubmittedGroupInput } from '../src/game/submittedHandValidator';
-import { getCardPointValue, isCardWildJoker, SUIT_SYMBOLS } from '../src/game/rules';
-import { findNaturalRummy, findNaturalRummyWithCard } from '../src/game/rummyDetector';
+import { getCardPointValue, isCardWildJoker, isPrintedJoker, getEffectiveWildJokerRank, SUIT_SYMBOLS } from '../src/game/rules';
+import { findNaturalRummy, findNaturalRummyWithCard, validateNaturalRummy3Cards } from '../src/game/rummyDetector';
 import { runTurnOrderMiniGame, calculateRotatedTurnOrder } from '../src/game/turnOrder';
 
 interface ServerRoom {
@@ -432,10 +433,14 @@ export class RoomManager {
     for (const p of room.players) {
       room.hiddenJokerState.players[p.id] = {
         rummyRevealed: false,
+        rummyCardIds: [],
+        rummyCards: [],
         canDrawFromOpenPile: p.id === room.openingPlayerId, // Opening player gets initial open pile permission!
         wildJokerRevealedToPlayer: false,
+        wildJokerVisibleToSelf: false,
         hasDrawnThisTurn: false,
         openingTurnOpenPilePrivilegeUsed: false,
+        hasViewedHiddenJokerThisRound: false,
       };
     }
 
@@ -465,7 +470,9 @@ export class RoomManager {
       room,
       `Round ${roundNumber} started! Active players: ${activePlayers.length}. Wild Joker is ${
         room.settings.jokerMode === 'OPEN'
-          ? `${deal.wildJokerCard.rank} of ${deal.wildJokerCard.suit}`
+          ? isPrintedJoker(deal.wildJokerCard)
+            ? 'PRINTED JOKER (Effective Wild Joker: ACE)'
+            : `${deal.wildJokerCard.rank} of ${deal.wildJokerCard.suit}`
           : 'HIDDEN'
       }. It is ${firstPlayer.name}'s turn (Opening Player).`
     );
@@ -508,15 +515,10 @@ export class RoomManager {
     }
 
     // 2. Opening player special privilege on their initial opening turn only
+    // In Hidden Joker mode, the opening player has the special privilege to draw from the open pile.
+    // However, this privilege applies purely as an opening draw option; it MUST NOT cause automatic Rummy reveal,
+    // does not force completesRummy, and does not reveal the Wild Joker.
     if (isOpeningFirstTurn) {
-      // Check if it happens to complete a natural Rummy as well
-      const topDiscard = room.discardPile[room.discardPile.length - 1];
-      if (topDiscard) {
-        const rummy = findNaturalRummyWithCard(currentPlayer.cards, topDiscard);
-        if (rummy) {
-          return { allowed: true, completesRummy: rummy };
-        }
-      }
       return { allowed: true };
     }
 
@@ -634,16 +636,25 @@ export class RoomManager {
           `🃏 ${currentPlayer.name} picked ${drawnCard.rank}${suitSymbols[drawnCard.suit] || drawnCard.suit} from the open pile to establish a valid natural Rummy [${rummyText}]! The Wild Joker remains hidden.`
         );
 
-        // Broadcast the reveal event to all players in the room with wildJoker: null
-        this.io.to(room.roomCode).emit('hiddenJoker:rummyRevealed', {
+        const openRevealPayload: RummyRevealEvent = {
+          eventId: `rummy-open-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
           playerId: currentPlayer.id,
           playerName: currentPlayer.name,
           rummyCardIds: completedRummyViaOpenCard.map((c) => c.id),
           rummyCards: completedRummyViaOpenCard,
           wildJoker: null,
           alreadyDrawnThisTurn: true,
+          timestamp: Date.now(),
           message: `${currentPlayer.name} established a natural Rummy [${rummyText}] by drawing from the open discard pile! The Wild Joker remains hidden.`,
-        });
+        };
+
+        // Broadcast the reveal event to all players in the room with wildJoker: null
+        this.io.to(room.roomCode).emit('hiddenJoker:rummyRevealed', openRevealPayload);
+        for (const p of room.players) {
+          if (p.socketId && p.connected) {
+            this.io.to(p.socketId).emit('hiddenJoker:rummyRevealed', openRevealPayload);
+          }
+        }
       }
     }
 
@@ -1053,12 +1064,12 @@ export class RoomManager {
 
   public revealHiddenJoker(
     roomCode: string,
-    playerId: string
+    playerId: string,
+    cardIds?: string[]
   ): {
     success: boolean;
     error?: string;
     rummyCards?: Card[];
-    wildJoker?: Card;
     alreadyDrawnThisTurn?: boolean;
   } {
     const room = this.rooms.get(roomCode.toUpperCase());
@@ -1078,13 +1089,28 @@ export class RoomManager {
     }
 
     const pState = room.hiddenJokerState?.players[playerId];
-    if (room.hiddenJokerState?.wildJokerPublic) {
-      return { success: true };
+
+    // Check if player has already revealed and Wild Joker is already visible to them
+    if (pState?.wildJokerRevealedToPlayer || pState?.rummyRevealed) {
+      console.warn(`[revealHiddenJoker] Rejected: Player ${playerId} has already revealed natural Rummy.`);
+      return { success: false, error: 'You have already revealed your natural Rummy.' };
     }
 
-    // Rule: Hidden Wild Joker may ONLY be viewed/revealed BEFORE drawing a card in the turn
+    // Rule: Hidden Wild Joker / Rummy may ONLY be viewed/revealed on player's turn BEFORE drawing a card
     const isCurrentPlayerTurn = room.players[room.activePlayerIndex]?.id === playerId;
-    if (player.hasDrawn || pState?.hasDrawnThisTurn || (isCurrentPlayerTurn && room.turnPhase === 'DISCARD')) {
+    if (!isCurrentPlayerTurn) {
+      console.warn(
+        `[revealHiddenJoker] Rejected: Not player's turn (playerId=${playerId}, activeIndex=${room.activePlayerIndex}, activePlayerId=${room.players[room.activePlayerIndex]?.id})`
+      );
+      return {
+        success: false,
+        error: 'You can only reveal the Wild Joker on your turn before drawing.',
+      };
+    }
+    if (player.hasDrawn || pState?.hasDrawnThisTurn || room.turnPhase !== 'DRAW') {
+      console.warn(
+        `[revealHiddenJoker] Rejected: Player ${playerId} already drawn or turnPhase !== DRAW (player.hasDrawn=${player.hasDrawn}, hasDrawnThisTurn=${pState?.hasDrawnThisTurn}, turnPhase=${room.turnPhase})`
+      );
       return {
         success: false,
         error: 'You cannot reveal the Wild Joker after drawing a card. You must wait until your next turn before drawing.',
@@ -1094,15 +1120,26 @@ export class RoomManager {
     room.isProcessingReveal = true;
 
     try {
-      // Authoritative check on actual server cards (COMPLETELY ignoring frontend groups)
-      const validRummy = findNaturalRummy(player.cards);
-      if (!validRummy) {
-        room.isProcessingReveal = false;
+      // 3-Card Selection Validation: Must be exactly 3 card IDs
+      if (!cardIds || !Array.isArray(cardIds) || cardIds.length !== 3) {
+        console.warn(`[revealHiddenJoker] Rejected: cardIds length is ${cardIds?.length} (expected 3)`);
         return {
           success: false,
-          error: 'You must have a valid natural Rummy in your hand to reveal the Wild Joker.',
+          error: 'You must select exactly 3 natural cards that form a valid Rummy.',
         };
       }
+
+      // Authoritative check on actual server cards (COMPLETELY ignoring frontend groups)
+      const validation = validateNaturalRummy3Cards(cardIds, player.cards, room.secretWildJoker);
+      if (!validation.valid || !validation.cards) {
+        console.warn(`[revealHiddenJoker] Rejected by validateNaturalRummy3Cards: ${validation.error}`);
+        return {
+          success: false,
+          error: validation.error || 'The selected cards do not form a valid natural Rummy.',
+        };
+      }
+
+      const valid3Cards = validation.cards;
 
       if (!room.hiddenJokerState) {
         room.hiddenJokerState = {
@@ -1118,49 +1155,70 @@ export class RoomManager {
       if (!room.hiddenJokerState.players[playerId]) {
         room.hiddenJokerState.players[playerId] = {
           rummyRevealed: false,
+          rummyCardIds: [],
+          rummyCards: [],
           canDrawFromOpenPile: false,
           wildJokerRevealedToPlayer: false,
+          wildJokerVisibleToSelf: false,
           hasDrawnThisTurn: false,
           openingTurnOpenPilePrivilegeUsed: false,
+          hasViewedHiddenJokerThisRound: false,
         };
       }
 
       const playerStatus = room.hiddenJokerState.players[playerId];
       playerStatus.rummyRevealed = true;
+      playerStatus.rummyCardIds = valid3Cards.map((c) => c.id);
+      playerStatus.rummyCards = valid3Cards;
       playerStatus.canDrawFromOpenPile = true;
-      playerStatus.wildJokerRevealedToPlayer = true;
+      playerStatus.wildJokerRevealedToPlayer = true; // Visible ONLY to this player!
+      playerStatus.wildJokerVisibleToSelf = true;
+      playerStatus.hasViewedHiddenJokerThisRound = true;
 
-      // Reveal Wild Joker to everyone
-      room.hiddenJokerState.wildJokerPublic = true;
+      // DO NOT set room.hiddenJokerState.wildJokerPublic = true!
+      // The Wild Joker remains hidden to all other players!
       room.hiddenJokerState.revealedByPlayerId = player.id;
       room.hiddenJokerState.revealedByName = player.name;
-      room.hiddenJokerState.revealedCards = validRummy;
+      room.hiddenJokerState.revealedCards = valid3Cards;
 
       const suitSymbols: Record<string, string> = { S: '♠', H: '♥', D: '♦', C: '♣', JOKER: '★' };
-      const rummyText = validRummy.map((c) => `${c.rank}${suitSymbols[c.suit] || c.suit}`).join(' ');
+      const rummyText = valid3Cards.map((c) => `${c.rank}${suitSymbols[c.suit] || c.suit}`).join(' ');
 
       this.addSystemMessage(
         room,
-        `🃏 ${player.name} revealed a valid Rummy [${rummyText}]! Wild Joker is ${room.secretWildJoker.rank} of ${room.secretWildJoker.suit}.`
+        `🃏 ${player.name} showed a 3-card natural Rummy [${rummyText}]! The Wild Joker remains hidden from other players.`
       );
 
-      // Broadcast the reveal event to all players in the room
-      this.io.to(room.roomCode).emit('hiddenJoker:rummyRevealed', {
+      const revealEventPayload: RummyRevealEvent = {
+        eventId: `rummy-rev-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
         playerId: player.id,
         playerName: player.name,
-        rummyCardIds: validRummy.map((c) => c.id),
-        rummyCards: validRummy,
-        wildJoker: room.secretWildJoker,
+        rummyCardIds: valid3Cards.map((c) => c.id),
+        rummyCards: valid3Cards,
+        wildJoker: null, // CRITICAL: NEVER leak Wild Joker to the room!
         alreadyDrawnThisTurn: false,
-        message: `${player.name} revealed a valid Rummy! Wild Joker is now visible. Open discard pile unlocked.`,
-      });
+        timestamp: Date.now(),
+        message: `${player.name} showed a 3-card natural Rummy [${rummyText}]! The Wild Joker remains hidden.`,
+      };
 
+      console.log(
+        `[revealHiddenJoker] SUCCESS: ${player.name} (${player.id}) revealed cards ${valid3Cards.map((c) => c.id).join(', ')}. Broadcasting event ${revealEventPayload.eventId}`
+      );
+
+      // Broadcast the Rummy reveal event to all players in the room WITHOUT Wild Joker!
+      this.io.to(room.roomCode).emit('hiddenJoker:rummyRevealed', revealEventPayload);
+      for (const p of room.players) {
+        if (p.socketId && p.connected) {
+          this.io.to(p.socketId).emit('hiddenJoker:rummyRevealed', revealEventPayload);
+        }
+      }
+
+      // Broadcast personalized state to all players
       this.broadcastRoomState(room.roomCode);
 
       return {
         success: true,
-        rummyCards: validRummy,
-        wildJoker: room.secretWildJoker,
+        rummyCards: valid3Cards,
         alreadyDrawnThisTurn: false,
       };
     } finally {
@@ -1243,8 +1301,8 @@ export class RoomManager {
     // In Hidden Joker mode, if bot has a natural rummy and hasn't revealed yet, reveal before drawing!
     if (room.settings.jokerMode === 'HIDDEN' && !room.hiddenJokerState?.players[botId]?.rummyRevealed) {
       const naturalRummy = findNaturalRummy(bot.cards, room.secretWildJoker);
-      if (naturalRummy) {
-        this.revealHiddenJoker(roomCode, botId);
+      if (naturalRummy && naturalRummy.length >= 3) {
+        this.revealHiddenJoker(roomCode, botId, naturalRummy.slice(0, 3).map((c) => c.id));
       }
     }
 
@@ -1327,14 +1385,18 @@ export class RoomManager {
     recipientPlayerId: string
   ): GameRoomState {
     const isRoundOver = room.phase === 'ROUND_END' || room.phase === 'MATCH_OVER';
-    const isWildJokerPublic =
+    const isGloballyPublic =
       room.settings.jokerMode === 'OPEN' ||
       isRoundOver ||
       room.hiddenJokerState?.wildJokerPublic === true;
 
-    // Anti-Cheat: In Hidden Joker mode, NEVER send wild joker card to client until revealed or round ends!
+    const recipientStatus = room.hiddenJokerState?.players[recipientPlayerId];
+    const isVisibleToRecipient =
+      isGloballyPublic || recipientStatus?.wildJokerRevealedToPlayer === true;
+
+    // Anti-Cheat: In Hidden Joker mode, NEVER send wild joker card to client until authorized or round ends!
     let visibleWildJoker: Card | null = null;
-    if (isWildJokerPublic) {
+    if (isVisibleToRecipient) {
       visibleWildJoker = room.secretWildJoker;
     }
 
@@ -1368,7 +1430,7 @@ export class RoomManager {
       drawPileCount: room.drawPile.length,
       discardPile: room.discardPile,
       wildJokerCard: visibleWildJoker,
-      isWildJokerHidden: room.settings.jokerMode === 'HIDDEN' && !isWildJokerPublic,
+      isWildJokerHidden: room.settings.jokerMode === 'HIDDEN' && !isVisibleToRecipient,
       roundNumber: room.roundNumber,
       openingPlayerId: room.openingPlayerId,
       baseTurnOrder: room.baseTurnOrder,

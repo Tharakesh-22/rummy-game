@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { GameRoomState, GameSettings, RummyRevealEvent } from './game/types';
 import {
   getSocket,
@@ -43,6 +43,7 @@ export default function App() {
   const [showRoundEnd, setShowRoundEnd] = useState<boolean>(false);
   const [unreadChatCount, setUnreadChatCount] = useState<number>(0);
   const [rummyRevealEvent, setRummyRevealEvent] = useState<RummyRevealEvent | null>(null);
+  const dismissedRummyEventIdsRef = useRef<Set<string>>(new Set());
 
   // Multi-step declaration modal state
   const [declarationModalOpen, setDeclarationModalOpen] = useState<boolean>(false);
@@ -102,6 +103,11 @@ export default function App() {
     });
 
     socket.on('hiddenJoker:rummyRevealed', (event: RummyRevealEvent) => {
+      const eventKey =
+        event.eventId || `${event.playerId}-${(event.rummyCardIds || []).join('-')}`;
+      if (dismissedRummyEventIdsRef.current.has(eventKey)) {
+        return;
+      }
       setRummyRevealEvent(event);
     });
 
@@ -193,6 +199,16 @@ export default function App() {
     sendChatViaSocket(roomState.roomCode, myPlayerId, text);
   };
 
+  const handleCloseRummyReveal = () => {
+    if (rummyRevealEvent) {
+      const eventKey =
+        rummyRevealEvent.eventId ||
+        `${rummyRevealEvent.playerId}-${(rummyRevealEvent.rummyCardIds || []).join('-')}`;
+      dismissedRummyEventIdsRef.current.add(eventKey);
+    }
+    setRummyRevealEvent(null);
+  };
+
   const handleLeaveRoom = () => {
     localStorage.removeItem('rummy_current_room');
     setRoomState(null);
@@ -266,7 +282,7 @@ export default function App() {
               isOpeningPlayer={myPlayerId === (roomState.openingPlayerId || roomState.hiddenJokerState?.openingPlayerId)}
               onDiscard={handleDiscardCard}
               onDeclare={handleOpenDeclareFlow}
-              onRevealHiddenJoker={() => requestRevealHiddenJokerViaSocket(roomState.roomCode, myPlayerId)}
+              onRevealHiddenJoker={(cardIds) => requestRevealHiddenJokerViaSocket(roomState.roomCode, myPlayerId, cardIds)}
             />
           )}
         </div>
@@ -288,7 +304,7 @@ export default function App() {
         <RummyRevealModal
           event={rummyRevealEvent}
           myPlayerId={myPlayerId}
-          onClose={() => setRummyRevealEvent(null)}
+          onClose={handleCloseRummyReveal}
         />
       )}
 
