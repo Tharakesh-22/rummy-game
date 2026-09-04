@@ -57,6 +57,8 @@ export interface PlayerScoreSummary {
   ungroupedCards: Card[];
   isWinner: boolean;
   closingCard?: Card;
+  couldNotGroup?: boolean;
+  statusReason?: string;
 }
 
 export interface RoundResult {
@@ -175,6 +177,31 @@ export interface ChatMessage {
   isSystem?: boolean;
 }
 
+export interface FinalReviewPlayerDecision {
+  playerId: string;
+  playerName: string;
+  canGroup: boolean;
+  submittedGroups?: Card[][];
+  ungroupedCards?: Card[];
+  combinations?: CombinationGroup[];
+  hasRummy?: boolean;
+  hasSeconds?: boolean;
+  calculatedPoints: number;
+  reason?: string;
+  status: 'PENDING' | 'GROUPING' | 'SUBMITTED' | 'DECLINED';
+}
+
+export interface FinalReviewState {
+  declarerId: string;
+  declarerName: string;
+  closingCard: Card;
+  declarerGroups: Card[][];
+  currentReviewPlayerId: string | null;
+  pendingPlayerIds: string[];
+  completedPlayerIds: string[];
+  playerDecisions: Record<string, FinalReviewPlayerDecision>;
+}
+
 export interface GameRoomState {
   roomCode: string;
   phase: GamePhase;
@@ -205,4 +232,5 @@ export interface GameRoomState {
   chatMessages: ChatMessage[];
   submittedPlayerIds?: string[];
   awaitingFinalReview?: boolean;
+  finalReviewState?: FinalReviewState | null;
 }

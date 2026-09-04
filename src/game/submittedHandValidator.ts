@@ -1,5 +1,5 @@
 import { Card, CombinationGroup, CombinationType } from './types';
-import { isValidSameSuitSequence, isDuplicateSet } from './combinationValidator';
+import { isValidSameSuitSequence, isDuplicateSet, isNaturalRummy } from './combinationValidator';
 import { getCardPointValue } from './rules';
 
 export interface SubmittedGroupInput {
@@ -163,14 +163,9 @@ export function validateSubmittedHand(
     }
 
     if (isSeq) {
-      // Sequence: classify as RUMMY or SECONDS
-      if (grp.type === 'SECONDS') {
-        combinations.push({
-          type: 'SECONDS',
-          cards: grpCards,
-          description: `SECONDS (${grpCards.length} cards)`,
-        });
-      } else if (grp.type === 'RUMMY') {
+      // Sequence: pure sequence (no jokers) can be RUMMY or SECONDS; impure sequence (with jokers) is SECONDS only
+      const isPureSeq = isNaturalRummy(grpCards, wildJokerCard);
+      if (isPureSeq) {
         const alreadyHasRummy = combinations.some((c) => c.type === 'RUMMY');
         const finalType: CombinationType = alreadyHasRummy ? 'SECONDS' : 'RUMMY';
         combinations.push({
@@ -179,12 +174,11 @@ export function validateSubmittedHand(
           description: `${finalType} (${grpCards.length} cards)`,
         });
       } else {
-        const alreadyHasRummy = combinations.some((c) => c.type === 'RUMMY');
-        const finalType: CombinationType = alreadyHasRummy ? 'SECONDS' : 'RUMMY';
+        // Contains wild or printed joker -> valid sequence classified as SECONDS
         combinations.push({
-          type: finalType,
+          type: 'SECONDS',
           cards: grpCards,
-          description: `${finalType} (${grpCards.length} cards)`,
+          description: `SECONDS (${grpCards.length} cards)`,
         });
       }
     }

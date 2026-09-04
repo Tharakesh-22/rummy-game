@@ -321,12 +321,31 @@ export const RoundEndModal: React.FC<RoundEndModalProps> = ({
                     {/* Expanded Combination Breakdown */}
                     {isExpanded && (
                       <div className="p-3 bg-[#0A0E0C] border-t border-[#18231D] text-xs">
-                        <div className="font-semibold text-[#8FA399] text-[11px] mb-2 flex items-center gap-1">
-                          <Layers className="w-3.5 h-3.5 text-[#D4AF37]" />
-                          <span>Final Submitted Hand Breakdown:</span>
+                        <div className="flex items-center justify-between font-semibold text-[#8FA399] text-[11px] mb-2">
+                          <div className="flex items-center gap-1">
+                            <Layers className="w-3.5 h-3.5 text-[#D4AF37]" />
+                            <span>Final Hand Submission & Scoring:</span>
+                          </div>
+                          {score.statusReason && (
+                            <span className="text-[10px] text-[#D4AF37] font-medium">
+                              {score.statusReason}
+                            </span>
+                          )}
                         </div>
 
-                        {score.combinations.length > 0 ? (
+                        {score.couldNotGroup ? (
+                          <div className="p-3 bg-[#261011] border border-[#521C1E] rounded-xl text-xs text-[#FCA5A5] mb-2 flex items-center justify-between">
+                            <div>
+                              <div className="font-bold">Player could not group hand</div>
+                              <div className="text-[10px] text-[#D8B4B6]">
+                                Full 80 points penalty assessed
+                              </div>
+                            </div>
+                            <span className="px-2 py-0.5 bg-[#451416] text-[#EF4444] font-bold rounded">
+                              +80 pts
+                            </span>
+                          </div>
+                        ) : score.combinations.length > 0 ? (
                           <div className="space-y-2 mb-2">
                             {score.combinations.map((comb, cIdx) => (
                               <div

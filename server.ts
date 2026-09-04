@@ -123,8 +123,8 @@ async function startServer() {
 
     socket.on(
       'game:draw',
-      (data: { roomCode: string; playerId: string; pile: 'closed' | 'open' }) => {
-        const result = roomManager.playerDrawCard(data.roomCode, data.playerId, data.pile);
+      (data: { roomCode: string; playerId: string; pile: 'closed' | 'open'; handCardIds?: string[] }) => {
+        const result = roomManager.playerDrawCard(data.roomCode, data.playerId, data.pile, data.handCardIds);
         if (!result.success) {
           socket.emit('game:error', { message: result.error });
         }
@@ -172,12 +172,14 @@ async function startServer() {
       (data: {
         roomCode: string;
         playerId: string;
-        groups: any[];
+        canGroup?: boolean;
+        groups?: any[];
         ungroupedCardIds?: string[];
       }) => {
         const result = roomManager.playerSubmitFinalHand(
           data.roomCode,
           data.playerId,
+          data.canGroup !== false,
           data.groups,
           data.ungroupedCardIds
         );

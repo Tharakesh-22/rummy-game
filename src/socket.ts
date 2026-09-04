@@ -63,9 +63,14 @@ export function startNextRoundViaSocket(roomCode: string, playerId: string) {
   s.emit('game:nextRound', { roomCode, playerId });
 }
 
-export function drawCardViaSocket(roomCode: string, playerId: string, pile: 'closed' | 'open') {
+export function drawCardViaSocket(
+  roomCode: string,
+  playerId: string,
+  pile: 'closed' | 'open',
+  handCardIds?: string[]
+) {
   const s = getSocket();
-  s.emit('game:draw', { roomCode, playerId, pile });
+  s.emit('game:draw', { roomCode, playerId, pile, handCardIds });
 }
 
 export function discardCardViaSocket(roomCode: string, playerId: string, cardId: string) {
@@ -92,13 +97,15 @@ export function declareHandViaSocket(
 export function submitFinalHandViaSocket(
   roomCode: string,
   playerId: string,
-  groups: any[],
-  ungroupedCardIds?: string[]
+  groups?: any[],
+  ungroupedCardIds?: string[],
+  canGroup: boolean = true
 ) {
   const s = getSocket();
   s.emit('game:submitFinalHand', {
     roomCode,
     playerId,
+    canGroup,
     groups,
     ungroupedCardIds,
   });

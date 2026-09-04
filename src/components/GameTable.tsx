@@ -26,6 +26,7 @@ interface GameTableProps {
   roomState: GameRoomState;
   myPlayerId: string;
   onDrawCard: (pile: 'closed' | 'open') => void;
+  onOpenSelectOpenRummyModal?: () => void;
   onOpenScoreboard: () => void;
   onOpenRules: () => void;
   onOpenTests: () => void;
@@ -41,6 +42,7 @@ export const GameTable: React.FC<GameTableProps> = ({
   roomState,
   myPlayerId,
   onDrawCard,
+  onOpenSelectOpenRummyModal,
   onOpenScoreboard,
   onOpenRules,
   onOpenTests,
@@ -86,10 +88,14 @@ export const GameTable: React.FC<GameTableProps> = ({
 
   const handleOpenPileClick = () => {
     if (!canDraw || !topDiscard) return;
-    if (!canDrawOpenPile) {
-      setOpenPileLockedNotice(true);
-      setTimeout(() => setOpenPileLockedNotice(false), 5000);
+
+    if (isHiddenJokerMode && !isOpeningFirstTurn && !hasRevealedRummy) {
+      if (onOpenSelectOpenRummyModal) {
+        onOpenSelectOpenRummyModal();
+        return;
+      }
     }
+
     onDrawCard('open');
   };
 
@@ -455,10 +461,10 @@ export const GameTable: React.FC<GameTableProps> = ({
                 ) : (
                   <button
                     onClick={handleOpenPileClick}
-                    className="min-h-[32px] px-2.5 py-0.5 bg-[#2A1818] hover:bg-[#3D2020] text-[#E07A7A] border border-[#5E2B2B] font-bold text-[10px] rounded-lg shadow cursor-pointer transition flex items-center gap-1"
+                    className="min-h-[32px] px-2.5 py-0.5 bg-[#14261D] hover:bg-[#1E3B2C] text-[#74C69D] border border-[#2D6A4F] font-bold text-[10px] rounded-lg shadow cursor-pointer transition flex items-center gap-1"
                   >
-                    <Lock className="w-2.5 h-2.5" />
-                    <span>LOCKED</span>
+                    <Sparkles className="w-2.5 h-2.5 text-[#D4AF37]" />
+                    <span>FORM RUMMY</span>
                   </button>
                 )
               )}

@@ -10,6 +10,8 @@ import {
   HiddenJokerState,
   TurnOrderResult,
   RummyRevealEvent,
+  FinalReviewState,
+  FinalReviewPlayerDecision,
 } from '../src/game/types';
 import { dealCards } from '../src/game/deck';
 import { evaluate13CardHand } from '../src/game/handEvaluator';
@@ -51,10 +53,11 @@ interface ServerRoom {
   roundTransitionInProgress?: boolean;
   finalHandSubmissions?: Map<
     string,
-    { groups: (string[] | Card[] | SubmittedGroupInput)[]; ungroupedCardIds?: string[] }
+    { groups: (string[] | Card[] | SubmittedGroupInput)[]; ungroupedCardIds?: string[]; couldNotGroup?: boolean }
   >;
   submittedPlayerIds?: string[];
   awaitingFinalReview?: boolean;
+  finalReviewState?: FinalReviewState | null;
 }
 
 export class RoomManager {
@@ -324,19 +327,61 @@ export class RoomManager {
       return { success: false, error: 'Room not found' };
     }
 
-    // 1. Verify current game phase is ROUND_END
+    // 1. If round was still awaiting final review when host starts next round, finalize all remaining pending players now
+    if (room.awaitingFinalReview && room.finalReviewState) {
+      const remainingPending = room.finalReviewState.pendingPlayerIds.filter(
+        (id) => !room.finalReviewState!.completedPlayerIds.includes(id)
+      );
+      for (const pId of remainingPending) {
+        const player = room.players.find((p) => p.id === pId);
+        if (player) {
+          room.finalReviewState.playerDecisions[pId] = {
+            playerId: pId,
+            playerName: player.name,
+            canGroup: false,
+            submittedGroups: [],
+            ungroupedCards: [...player.cards],
+            combinations: [],
+            hasRummy: false,
+            hasSeconds: false,
+            calculatedPoints: 80,
+            reason: 'Could not group — 80 points',
+            status: 'DECLINED',
+          };
+          if (!room.finalHandSubmissions) room.finalHandSubmissions = new Map();
+          room.finalHandSubmissions.set(pId, {
+            groups: [],
+            ungroupedCardIds: player.cards.map((c) => c.id),
+            couldNotGroup: true,
+          });
+        }
+      }
+      room.finalReviewState.completedPlayerIds = [...room.finalReviewState.pendingPlayerIds];
+      room.finalReviewState.currentReviewPlayerId = null;
+      const declarerId = room.finalReviewState.declarerId;
+      const closingCard = room.finalReviewState.closingCard;
+      this.finalizeRoundScoring(room, declarerId, closingCard);
+    }
+
+    // 2. Check if match has already ended
+    if (room.phase === 'MATCH_OVER') {
+      const champ = room.players.find((p) => p.status === 'ACTIVE') || room.players[0];
+      return { success: false, error: `Match has ended. ${champ?.name || 'Player'} is the champion!` };
+    }
+
+    // 3. Verify current game phase is ROUND_END
     if (room.phase !== 'ROUND_END') {
       console.warn(`[NextRound] Invalid phase: ${room.phase}. Expected ROUND_END.`);
       return { success: false, error: 'Cannot start next round: current round is not finished.' };
     }
 
-    // 2. Prevent concurrent / duplicate next-round transitions
+    // 4. Prevent concurrent / duplicate next-round transitions
     if (room.roundTransitionInProgress) {
       console.warn(`[NextRound] Transition already in progress for room ${roomCode}`);
       return { success: false, error: 'Next round is already being prepared. Please wait.' };
     }
 
-    // 3. Verify requester is authorized (Host, or if host is eliminated, first active player)
+    // 5. Verify requester is authorized (Host, or if host is eliminated, first active player)
     let host = room.players.find((p) => p.isHost);
     if (host && host.status === 'ELIMINATED') {
       const nextActive = room.players.find((p) => p.status === 'ACTIVE');
@@ -353,7 +398,7 @@ export class RoomManager {
       return { success: false, error: 'Only the room host can start the next round.' };
     }
 
-    // 4. Verify at least 2 active players remain
+    // 6. Verify at least 2 active players remain
     const activePlayers = room.players.filter((p) => p.status === 'ACTIVE');
     if (activePlayers.length <= 1) {
       const finalWinner = activePlayers[0] || room.players[0];
@@ -366,14 +411,7 @@ export class RoomManager {
       return { success: false, error: `Match has ended. ${finalWinner.name} is the champion!` };
     }
 
-    // 5. If round was still awaiting final review when host starts next round, finalize scoring now
-    if (room.awaitingFinalReview) {
-      const winnerId = room.roundResult?.winnerId || room.openingPlayerId || activePlayers[0].id;
-      const closingCard = room.discardPile[room.discardPile.length - 1];
-      this.finalizeRoundScoring(room, winnerId, closingCard);
-    }
-
-    // 6. Lock transition and deal next round
+    // 7. Lock transition and deal next round
     room.roundTransitionInProgress = true;
     try {
       this.startRound(room, room.roundNumber + 1);
@@ -396,6 +434,7 @@ export class RoomManager {
     room.roundNumber = roundNumber;
     room.phase = 'PLAYING';
     room.roundResult = null;
+    room.finalReviewState = null;
     room.lastAction = undefined;
     room.isProcessingDeclaration = false;
     room.isProcessingReveal = false;
@@ -454,6 +493,7 @@ export class RoomManager {
     room.secretWildJoker = deal.wildJokerCard;
 
     for (const p of room.players) {
+      p.groups = undefined;
       if (p.status === 'ACTIVE') {
         p.cards = deal.hands[p.id] || [];
         p.cardCount = p.cards.length;
@@ -544,7 +584,8 @@ export class RoomManager {
   public playerDrawCard(
     roomCode: string,
     playerId: string,
-    pile: 'closed' | 'open'
+    pile: 'closed' | 'open',
+    handCardIds?: string[]
   ): { success: boolean; error?: string } {
     const room = this.rooms.get(roomCode);
     if (!room) return { success: false, error: 'Room not found' };
@@ -580,14 +621,52 @@ export class RoomManager {
 
       // Authoritative Hidden Joker Check:
       if (room.settings.jokerMode === 'HIDDEN') {
-        const check = this.canPlayerDrawFromOpenPile(room, playerId);
-        if (!check.allowed) {
-          return {
-            success: false,
-            error: check.reason || 'In Hidden Joker mode, open pile is locked unless you have a Rummy or this card completes one.',
-          };
+        const pState = room.hiddenJokerState?.players[playerId];
+        const isOpeningPlayer = playerId === room.openingPlayerId;
+        const isOpeningFirstTurn = isOpeningPlayer && pState?.openingTurnOpenPilePrivilegeUsed !== true;
+        const hasRummyRevealed = pState?.rummyRevealed === true;
+
+        if (hasRummyRevealed || isOpeningFirstTurn) {
+          // Permitted to draw directly without completing a Rummy
+        } else {
+          // Condition B: Drawing from open pile requires completing a natural Rummy!
+          const topDiscard = room.discardPile[room.discardPile.length - 1];
+          if (!topDiscard) {
+            return { success: false, error: 'Discard pile is empty' };
+          }
+
+          let candidateIds = handCardIds;
+          // For bot player, if no handCardIds provided, auto-detect natural rummy with topDiscard
+          if ((!candidateIds || candidateIds.length !== 2) && currentPlayer.isBot) {
+            const botRummy = findNaturalRummyWithCard(currentPlayer.cards, topDiscard, room.secretWildJoker);
+            if (botRummy) {
+              candidateIds = botRummy.filter((c) => c.id !== topDiscard.id).map((c) => c.id);
+            }
+          }
+
+          if (!candidateIds || candidateIds.length !== 2) {
+            return {
+              success: false,
+              error: 'In Hidden Joker mode, you must select exactly 2 cards from your hand to form a natural Rummy with the open card.',
+            };
+          }
+
+          // Authoritative check with server-side secretWildJoker
+          const valResult = validateNaturalRummy3Cards(
+            [topDiscard.id, ...candidateIds],
+            [topDiscard, ...currentPlayer.cards],
+            room.secretWildJoker
+          );
+
+          if (!valResult.valid || !valResult.cards) {
+            return {
+              success: false,
+              error: valResult.error || 'The selected cards do not form a valid natural Rummy with the open discard card.',
+            };
+          }
+
+          completedRummyViaOpenCard = valResult.cards;
         }
-        completedRummyViaOpenCard = check.completesRummy || null;
       }
 
       drawnCard = room.discardPile.pop();
@@ -810,46 +889,74 @@ export class RoomManager {
         currentPlayer.cardCount = 13;
         room.discardPile.push(finishCard);
 
-        this.addSystemMessage(
-          room,
-          `🎉 ${currentPlayer.name} successfully declared! ROUND WINNER! Closing card: ${finishCard.rank} of ${finishCard.suit}`
-        );
-
-        // Record winner submission atomically
-        room.finalHandSubmissions = new Map();
-        const winnerGroups =
-          customGroups && customGroups.length > 0
-            ? customGroups
-            : declaredCombinations.map((c) => c.cards.map((card) => card.id));
-        room.finalHandSubmissions.set(currentPlayer.id, {
-          groups: winnerGroups,
-          ungroupedCardIds: [],
-        });
-
-        // Auto-submit active bots with their current hand grouping
-        for (const player of room.players) {
-          if (player.status === 'ACTIVE' && player.isBot && player.id !== currentPlayer.id) {
-            const botGroups =
-              player.groups && player.groups.length > 0
-                ? player.groups
-                : [player.cards.map((c) => c.id)];
-            room.finalHandSubmissions.set(player.id, {
-              groups: botGroups,
-              ungroupedCardIds: [],
-            });
+        // Publicly reveal Wild Joker immediately to all players
+        if (room.hiddenJokerState) {
+          room.hiddenJokerState.wildJokerPublic = true;
+          for (const p of room.players) {
+            if (room.hiddenJokerState.players[p.id]) {
+              room.hiddenJokerState.players[p.id].wildJokerRevealedToPlayer = true;
+              room.hiddenJokerState.players[p.id].wildJokerVisibleToSelf = true;
+            }
           }
         }
 
-        // Check if all active players have submitted
-        const activePlayers = room.players.filter((p) => p.status === 'ACTIVE');
-        const allSubmitted = activePlayers.every((p) => room.finalHandSubmissions!.has(p.id));
+        this.addSystemMessage(
+          room,
+          `🎉 ${currentPlayer.name} successfully declared! Closing card: ${finishCard.rank} of ${finishCard.suit}. Wild Joker is now revealed!`
+        );
 
-        if (allSubmitted) {
+        const cardMap13 = new Map<string, Card>();
+        for (const c of hand13) {
+          cardMap13.set(c.id, c);
+        }
+
+        const winnerCardGroups: Card[][] =
+          customGroups && customGroups.length > 0
+            ? customGroups.map((grp) => grp.map((id) => cardMap13.get(id)!).filter(Boolean))
+            : declaredCombinations.map((c) => c.cards);
+
+        // Record winner submission atomically
+        room.finalHandSubmissions = new Map();
+        room.finalHandSubmissions.set(currentPlayer.id, {
+          groups: winnerCardGroups,
+          ungroupedCardIds: [],
+        });
+
+        const remainingActivePlayers = room.players.filter(
+          (p) => p.status === 'ACTIVE' && p.id !== currentPlayer.id
+        );
+
+        const declarerDecision: FinalReviewPlayerDecision = {
+          playerId: currentPlayer.id,
+          playerName: currentPlayer.name,
+          canGroup: true,
+          submittedGroups: winnerCardGroups,
+          ungroupedCards: [],
+          combinations: declaredCombinations,
+          hasRummy: true,
+          hasSeconds: true,
+          calculatedPoints: 0,
+          reason: 'Declared Winner (0 pts)',
+          status: 'SUBMITTED',
+        };
+
+        if (remainingActivePlayers.length === 0) {
           this.finalizeRoundScoring(room, currentPlayer.id, finishCard);
         } else {
-          room.phase = 'ROUND_END';
           room.awaitingFinalReview = true;
-          room.submittedPlayerIds = Array.from(room.finalHandSubmissions.keys());
+          room.finalReviewState = {
+            declarerId: currentPlayer.id,
+            declarerName: currentPlayer.name,
+            closingCard: finishCard,
+            declarerGroups: winnerCardGroups,
+            currentReviewPlayerId: remainingActivePlayers[0].id,
+            pendingPlayerIds: remainingActivePlayers.map((p) => p.id),
+            completedPlayerIds: [currentPlayer.id],
+            playerDecisions: {
+              [currentPlayer.id]: declarerDecision,
+            },
+          };
+          this.processReviewQueue(room);
         }
 
         room.lastAction = {
@@ -925,6 +1032,115 @@ export class RoomManager {
     }
   }
 
+  private processReviewQueue(room: ServerRoom) {
+    if (!room.finalReviewState) return;
+
+    while (room.finalReviewState.currentReviewPlayerId) {
+      const currentId = room.finalReviewState.currentReviewPlayerId;
+      const player = room.players.find((p) => p.id === currentId);
+
+      if (!player || player.status !== 'ACTIVE' || (!player.isBot && !player.connected)) {
+        room.finalReviewState.playerDecisions[currentId] = {
+          playerId: currentId,
+          playerName: player?.name || currentId,
+          canGroup: false,
+          submittedGroups: [],
+          ungroupedCards: player?.cards ? [...player.cards] : [],
+          combinations: [],
+          hasRummy: false,
+          hasSeconds: false,
+          calculatedPoints: 80,
+          reason: player && !player.connected ? 'Disconnected — 80 points' : 'Inactive player — 80 points',
+          status: 'DECLINED',
+        };
+        if (!room.finalHandSubmissions) room.finalHandSubmissions = new Map();
+        room.finalHandSubmissions.set(currentId, {
+          groups: [],
+          ungroupedCardIds: player?.cards ? player.cards.map((c) => c.id) : [],
+          couldNotGroup: true,
+        });
+        this.advanceReviewQueue(room);
+        continue;
+      }
+
+      if (player.isBot) {
+        const evalRes = evaluate13CardHand(player.cards, room.secretWildJoker);
+        if (evalRes.hasRummy && evalRes.hasSeconds) {
+          const botGroups = evalRes.combinations.map((c) => c.cards);
+          const ungrouped = evalRes.ungroupedCards;
+          const score = ungrouped.reduce(
+            (sum, c) => sum + getCardPointValue(c, room.secretWildJoker),
+            0
+          );
+          room.finalReviewState.playerDecisions[player.id] = {
+            playerId: player.id,
+            playerName: player.name,
+            canGroup: true,
+            submittedGroups: botGroups,
+            ungroupedCards: ungrouped,
+            combinations: evalRes.combinations,
+            hasRummy: true,
+            hasSeconds: true,
+            calculatedPoints: score,
+            reason: score === 0 ? 'All cards validly grouped (0 pts)' : `Valid grouping (${score} pts)`,
+            status: 'SUBMITTED',
+          };
+          if (!room.finalHandSubmissions) room.finalHandSubmissions = new Map();
+          room.finalHandSubmissions.set(player.id, {
+            groups: botGroups,
+            ungroupedCardIds: ungrouped.map((c) => c.id),
+          });
+        } else {
+          room.finalReviewState.playerDecisions[player.id] = {
+            playerId: player.id,
+            playerName: player.name,
+            canGroup: false,
+            submittedGroups: [],
+            ungroupedCards: [...player.cards],
+            combinations: [],
+            hasRummy: false,
+            hasSeconds: false,
+            calculatedPoints: 80,
+            reason: 'Could not group — 80 points',
+            status: 'DECLINED',
+          };
+          if (!room.finalHandSubmissions) room.finalHandSubmissions = new Map();
+          room.finalHandSubmissions.set(player.id, {
+            groups: [],
+            ungroupedCardIds: player.cards.map((c) => c.id),
+            couldNotGroup: true,
+          });
+        }
+        this.advanceReviewQueue(room);
+      } else {
+        // Human player must submit or decline via UI prompt
+        break;
+      }
+    }
+  }
+
+  private advanceReviewQueue(room: ServerRoom) {
+    if (!room.finalReviewState) return;
+
+    const currentId = room.finalReviewState.currentReviewPlayerId;
+    if (currentId && !room.finalReviewState.completedPlayerIds.includes(currentId)) {
+      room.finalReviewState.completedPlayerIds.push(currentId);
+    }
+
+    const pending = room.finalReviewState.pendingPlayerIds.filter(
+      (id) => !room.finalReviewState!.completedPlayerIds.includes(id)
+    );
+
+    if (pending.length > 0) {
+      room.finalReviewState.currentReviewPlayerId = pending[0];
+    } else {
+      room.finalReviewState.currentReviewPlayerId = null;
+      const declarerId = room.finalReviewState.declarerId;
+      const closingCard = room.finalReviewState.closingCard;
+      this.finalizeRoundScoring(room, declarerId, closingCard);
+    }
+  }
+
   private finalizeRoundScoring(room: ServerRoom, winnerId: string, closingCard?: Card) {
     const submissions: Record<string, PlayerSubmissionData> = {};
     if (room.finalHandSubmissions) {
@@ -933,13 +1149,17 @@ export class RoomManager {
       }
     }
 
-    // For any active player who has not submitted yet, use their current in-hand groups or mark all cards ungrouped
     for (const player of room.players) {
       if (player.status === 'ACTIVE' && !submissions[player.id]) {
-        if (player.groups && player.groups.length > 0) {
-          submissions[player.id] = { groups: player.groups, ungroupedCardIds: [] };
+        if (room.finalReviewState?.playerDecisions[player.id]) {
+          const dec = room.finalReviewState.playerDecisions[player.id];
+          submissions[player.id] = {
+            groups: dec.submittedGroups || [],
+            ungroupedCardIds: (dec.ungroupedCards || []).map((c) => c.id),
+            couldNotGroup: !dec.canGroup,
+          };
         } else {
-          submissions[player.id] = { groups: [], ungroupedCardIds: player.cards.map((c) => c.id) };
+          submissions[player.id] = { groups: [], ungroupedCardIds: player.cards.map((c) => c.id), couldNotGroup: true };
         }
       }
     }
@@ -972,19 +1192,12 @@ export class RoomManager {
   public playerSubmitFinalHand(
     roomCode: string,
     playerId: string,
-    groups: (string[] | Card[] | SubmittedGroupInput)[],
+    canGroup: boolean,
+    groups?: (string[] | Card[] | SubmittedGroupInput)[],
     ungroupedCardIds?: string[]
   ): { success: boolean; error?: string } {
     const room = this.rooms.get(roomCode.toUpperCase());
     if (!room) return { success: false, error: 'Room not found' };
-
-    // Atomic guard: if already submitted, ignore duplicates
-    if (!room.finalHandSubmissions) {
-      room.finalHandSubmissions = new Map();
-    }
-    if (room.finalHandSubmissions.has(playerId)) {
-      return { success: true };
-    }
 
     const player = room.players.find((p) => p.id === playerId);
     if (!player) return { success: false, error: 'Player not found' };
@@ -992,10 +1205,52 @@ export class RoomManager {
       return { success: false, error: 'Player is eliminated' };
     }
 
-    // Validate submission against player's hand
+    if (!room.finalReviewState) {
+      return { success: false, error: 'No active final review session' };
+    }
+
+    if (room.finalReviewState.currentReviewPlayerId !== playerId) {
+      return { success: false, error: 'Not your turn to review hand' };
+    }
+
+    if (!room.finalHandSubmissions) {
+      room.finalHandSubmissions = new Map();
+    }
+
+    if (!canGroup) {
+      // Player chose "NO — I CANNOT GROUP"
+      room.finalReviewState.playerDecisions[playerId] = {
+        playerId,
+        playerName: player.name,
+        canGroup: false,
+        submittedGroups: [],
+        ungroupedCards: [...player.cards],
+        combinations: [],
+        hasRummy: false,
+        hasSeconds: false,
+        calculatedPoints: 80,
+        reason: 'Could not group — 80 points',
+        status: 'DECLINED',
+      };
+
+      room.finalHandSubmissions.set(playerId, {
+        groups: [],
+        ungroupedCardIds: player.cards.map((c) => c.id),
+        couldNotGroup: true,
+      });
+
+      this.addSystemMessage(room, `📋 ${player.name} could not group their hand (80 points).`);
+      this.advanceReviewQueue(room);
+      this.processReviewQueue(room);
+      this.broadcastRoomState(roomCode);
+      return { success: true };
+    }
+
+    // Player chose "YES — GROUP MY CARDS"
+    const submittedGroups = groups || [];
     const valRes = validateSubmittedHand(
       player.cards,
-      groups,
+      submittedGroups,
       room.secretWildJoker,
       ungroupedCardIds
     );
@@ -1004,23 +1259,48 @@ export class RoomManager {
       return { success: false, error: valRes.failureReason || 'Invalid hand submission' };
     }
 
-    // Record submission atomically
-    room.finalHandSubmissions.set(playerId, {
-      groups,
-      ungroupedCardIds,
-    });
-    room.submittedPlayerIds = Array.from(room.finalHandSubmissions.keys());
+    const isValidGrouping = valRes.hasRummy && valRes.hasSeconds;
+    const calculatedPoints = valRes.calculatedPoints;
+    const reason = isValidGrouping
+      ? calculatedPoints === 0
+        ? 'All 13 cards validly grouped (0 pts)'
+        : `Valid grouping (${calculatedPoints} pts)`
+      : 'Invalid grouping — 80 points';
 
-    // Check if all active players have submitted
-    const activePlayers = room.players.filter((p) => p.status === 'ACTIVE');
-    const allSubmitted = activePlayers.every((p) => room.finalHandSubmissions!.has(p.id));
-
-    if (allSubmitted) {
-      const winnerId = room.roundResult?.winnerId || room.openingPlayerId || activePlayers[0].id;
-      const closingCard = room.discardPile[room.discardPile.length - 1];
-      this.finalizeRoundScoring(room, winnerId, closingCard);
+    const cardMap = new Map<string, Card>();
+    for (const c of player.cards) {
+      cardMap.set(c.id, c);
     }
+    const resolvedGroups: Card[][] = submittedGroups.map((grp) => {
+      if (Array.isArray(grp)) {
+        return grp.map((item: any) => (typeof item === 'string' ? cardMap.get(item)! : item)).filter(Boolean);
+      }
+      return [];
+    });
 
+    room.finalReviewState.playerDecisions[playerId] = {
+      playerId,
+      playerName: player.name,
+      canGroup: true,
+      submittedGroups: resolvedGroups,
+      ungroupedCards: valRes.ungroupedCards,
+      combinations: valRes.combinations,
+      hasRummy: valRes.hasRummy,
+      hasSeconds: valRes.hasSeconds,
+      calculatedPoints,
+      reason,
+      status: 'SUBMITTED',
+    };
+
+    room.finalHandSubmissions.set(playerId, {
+      groups: submittedGroups,
+      ungroupedCardIds,
+      couldNotGroup: false,
+    });
+
+    this.addSystemMessage(room, `📋 ${player.name} submitted grouping: ${reason}.`);
+    this.advanceReviewQueue(room);
+    this.processReviewQueue(room);
     this.broadcastRoomState(roomCode);
     return { success: true };
   }
@@ -1388,6 +1668,7 @@ export class RoomManager {
     const isGloballyPublic =
       room.settings.jokerMode === 'OPEN' ||
       isRoundOver ||
+      room.awaitingFinalReview === true ||
       room.hiddenJokerState?.wildJokerPublic === true;
 
     const recipientStatus = room.hiddenJokerState?.players[recipientPlayerId];
@@ -1442,6 +1723,7 @@ export class RoomManager {
       chatMessages: room.chatMessages,
       submittedPlayerIds: room.submittedPlayerIds || [],
       awaitingFinalReview: room.awaitingFinalReview || false,
+      finalReviewState: room.finalReviewState || null,
     };
   }
 

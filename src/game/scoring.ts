@@ -5,6 +5,7 @@ import { validateSubmittedHand, SubmittedGroupInput } from './submittedHandValid
 export interface PlayerSubmissionData {
   groups: (string[] | Card[] | SubmittedGroupInput)[];
   ungroupedCardIds?: string[];
+  couldNotGroup?: boolean;
 }
 
 /**
@@ -81,7 +82,7 @@ export function calculateRoundScoring(
         playerId: player.id,
         playerName: player.name,
         hasRummy: true,
-        hasSeconds,
+        hasSeconds: true,
         roundPoints: 0,
         totalPoints: player.totalPoints,
         status: 'ACTIVE',
@@ -90,11 +91,22 @@ export function calculateRoundScoring(
         ungroupedCards,
         isWinner: true,
         closingCard,
+        statusReason: 'Winner (0 pts)',
       });
     } else {
       // Losing player evaluation: strictly score the player's submitted grouping without re-optimizing
       let evalResult;
-      if (submission) {
+      if (submission?.couldNotGroup) {
+        evalResult = {
+          isValidSubmission: true,
+          hasRummy: false,
+          hasSeconds: false,
+          combinations: [],
+          ungroupedCards: [...player.cards],
+          calculatedPoints: 80,
+          failureReason: 'Could not group — 80 points',
+        };
+      } else if (submission) {
         evalResult = validateSubmittedHand(
           player.cards,
           submission.groups,
@@ -116,6 +128,14 @@ export function calculateRoundScoring(
         newlyEliminatedIds.push(player.id);
       }
 
+      const statusReason = submission?.couldNotGroup
+        ? 'Could not group — 80 points'
+        : (!evalResult.hasRummy || !evalResult.hasSeconds)
+        ? 'Invalid grouping — 80 points'
+        : roundPoints === 0
+        ? 'All 13 cards validly grouped (0 pts)'
+        : `Valid grouping (${roundPoints} pts)`;
+
       playerScores.push({
         playerId: player.id,
         playerName: player.name,
@@ -128,6 +148,8 @@ export function calculateRoundScoring(
         combinations: evalResult.combinations,
         ungroupedCards: evalResult.ungroupedCards,
         isWinner: false,
+        couldNotGroup: submission?.couldNotGroup,
+        statusReason,
       });
     }
   }

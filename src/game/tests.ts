@@ -924,5 +924,346 @@ export function runAutomatedTests(): TestCaseResult[] {
     completesRummyForOpeningPlayer === undefined
   );
 
+  // ==========================================
+  // CATEGORY 18: FINAL SCORING & DECLARATION FLOW VERIFICATION
+  // ==========================================
+  const cat18 = '18. Final Scoring & Review Flow';
+
+  // 18.1 Losing player with valid Rummy + Seconds is scored ONLY for ungrouped cards, NOT 80 points
+  const testWild7HFor18 = card('H', '7');
+  const loserCards: Card[] = [
+    card('H', '3', 'p2-1'),
+    card('H', '4', 'p2-2'),
+    card('H', '5', 'p2-3'), // Rummy (Pure Seq: 3H 4H 5H)
+    card('S', '5', 'p2-4'),
+    card('S', '6', 'p2-5'),
+    card('H', '7', 'p2-6'), // Seconds (with 7H wild)
+    card('C', '2', 'p2-7'), // ungrouped 2 pts
+    card('C', '3', 'p2-8'), // ungrouped 3 pts
+    card('C', 'K', 'p2-9'),
+    card('D', 'K', 'p2-10'),
+    card('H', 'K', 'p2-11'), // Set of 3 Kings
+    card('S', '8', 'p2-12'), // ungrouped 8 pts
+    card('S', '9', 'p2-13'), // ungrouped 9 pts
+  ];
+
+  const submittedLoserGroups = [
+    ['p2-1', 'p2-2', 'p2-3'], // Rummy
+    ['p2-4', 'p2-5', 'p2-6'], // Seconds
+    ['p2-9', 'p2-10', 'p2-11'], // Set of Kings
+  ];
+  const submittedLoserUngrouped = ['p2-7', 'p2-8', 'p2-12', 'p2-13']; // 2 + 3 + 8 + 9 = 22 pts
+
+  const valSubmission = validateSubmittedHand(
+    loserCards,
+    submittedLoserGroups,
+    testWild7HFor18,
+    submittedLoserUngrouped
+  );
+
+  record(
+    cat18,
+    '18.1 Valid submitted hand has valid Rummy, Seconds, and exactly 22 ungrouped points',
+    valSubmission.isValidSubmission === true &&
+      valSubmission.hasRummy === true &&
+      valSubmission.hasSeconds === true &&
+      valSubmission.calculatedPoints === 22
+  );
+
+  // 18.2 Round scoring awards exact calculated points (22 pts, NOT 80 pts) to losing player with valid groups
+  const mockPlayers = [
+    {
+      id: 'p1',
+      name: 'Winner Player',
+      cards: loserCards,
+      cardCount: 13,
+      totalPoints: 0,
+      status: 'ACTIVE' as const,
+      isHost: true,
+      isBot: false,
+      connected: true,
+      socketId: 's1',
+      hasDrawn: false,
+    },
+    {
+      id: 'p2',
+      name: 'Losing Player Valid',
+      cards: loserCards,
+      cardCount: 13,
+      totalPoints: 0,
+      status: 'ACTIVE' as const,
+      isHost: false,
+      isBot: false,
+      connected: true,
+      socketId: 's2',
+      hasDrawn: false,
+    },
+    {
+      id: 'p3',
+      name: 'Losing Player Declined',
+      cards: loserCards,
+      cardCount: 13,
+      totalPoints: 0,
+      status: 'ACTIVE' as const,
+      isHost: false,
+      isBot: false,
+      connected: true,
+      socketId: 's3',
+      hasDrawn: false,
+    },
+  ];
+
+  const roundScoringResult18 = calculateRoundScoring(
+    mockPlayers,
+    'p1',
+    testWild7HFor18,
+    1,
+    100,
+    card('C', 'A'),
+    {
+      p1: { groups: submittedLoserGroups, ungroupedCardIds: [] },
+      p2: { groups: submittedLoserGroups, ungroupedCardIds: submittedLoserUngrouped, couldNotGroup: false },
+      p3: { groups: [], ungroupedCardIds: loserCards.map((c) => c.id), couldNotGroup: true },
+    }
+  );
+
+  const p1Score = roundScoringResult18.playerScores.find((s) => s.playerId === 'p1');
+  const p2Score = roundScoringResult18.playerScores.find((s) => s.playerId === 'p2');
+  const p3Score = roundScoringResult18.playerScores.find((s) => s.playerId === 'p3');
+
+  record(
+    cat18,
+    '18.2 Declared winner receives exactly 0 round points',
+    p1Score?.roundPoints === 0 && p1Score?.isWinner === true
+  );
+
+  record(
+    cat18,
+    '18.3 Losing player with valid submission receives exactly 22 points (NOT 80 points)',
+    p2Score?.roundPoints === 22 &&
+      p2Score?.hasRummy === true &&
+      p2Score?.hasSeconds === true &&
+      p2Score?.couldNotGroup === false
+  );
+
+  record(
+    cat18,
+    '18.4 Losing player who selected couldNotGroup receives exactly 80 points penalty',
+    p3Score?.roundPoints === 80 && p3Score?.couldNotGroup === true
+  );
+
+  // 18.5 Losing player with all 13 cards validly grouped receives 0 points
+  const perfect13Cards: Card[] = [
+    card('H', '3', 'pf-1'),
+    card('H', '4', 'pf-2'),
+    card('H', '5', 'pf-3'), // Rummy (3)
+    card('S', '5', 'pf-4'),
+    card('S', '6', 'pf-5'),
+    card('H', '7', 'pf-6'), // Seconds with 7H wild (3)
+    card('C', 'K', 'pf-7'),
+    card('D', 'K', 'pf-8'),
+    card('S', 'K', 'pf-9'), // Set of 3 Kings (3)
+    card('D', '3', 'pf-10'),
+    card('D', '4', 'pf-11'),
+    card('D', '5', 'pf-12'),
+    card('D', '6', 'pf-13'), // 4-card sequence (4)
+  ];
+  const perfect13Groups = [
+    ['pf-1', 'pf-2', 'pf-3'],
+    ['pf-4', 'pf-5', 'pf-6'],
+    ['pf-7', 'pf-8', 'pf-9'],
+    ['pf-10', 'pf-11', 'pf-12', 'pf-13'],
+  ];
+  const perfectPlayerList = [
+    {
+      id: 'p1',
+      name: 'Winner Player',
+      cards: perfect13Cards,
+      cardCount: 13,
+      totalPoints: 0,
+      status: 'ACTIVE' as const,
+      isHost: true,
+      isBot: false,
+      connected: true,
+      socketId: 's1',
+      hasDrawn: false,
+    },
+    {
+      id: 'p2',
+      name: 'Losing Player All Grouped',
+      cards: perfect13Cards,
+      cardCount: 13,
+      totalPoints: 0,
+      status: 'ACTIVE' as const,
+      isHost: false,
+      isBot: false,
+      connected: true,
+      socketId: 's2',
+      hasDrawn: false,
+    },
+  ];
+
+  const perfectScoreSummary = calculateRoundScoring(
+    perfectPlayerList,
+    'p1',
+    testWild7HFor18,
+    1,
+    100,
+    card('C', 'A'),
+    {
+      p1: { groups: perfect13Groups, ungroupedCardIds: [] },
+      p2: { groups: perfect13Groups, ungroupedCardIds: [], couldNotGroup: false },
+    }
+  );
+  const p2PerfectScore = perfectScoreSummary.playerScores.find((s) => s.playerId === 'p2');
+  record(
+    cat18,
+    '18.5 Losing player with zero ungrouped cards receives 0 round points',
+    p2PerfectScore?.roundPoints === 0 &&
+      p2PerfectScore?.hasRummy === true &&
+      p2PerfectScore?.hasSeconds === true
+  );
+
+  // ==========================================
+  // CATEGORY 19: PRIORITY 13 HIDDEN JOKER & BLIND VALIDATOR REPRODUCTION SUITE
+  // ==========================================
+  const cat19 = '19. Priority 13 Blind Validator & Hidden Joker Test Cases';
+
+  // CASE 1: Visible cards: 8♦ 9♦ 10♦ J♦. Hidden Wild Joker is J. Selecting 9♦ 10♦ J♦ must FAIL.
+  const c8D = card('D', '8', 'case1-8d');
+  const c9D = card('D', '9', 'case1-9d');
+  const c10D = card('D', '10', 'case1-10d');
+  const cJD = card('D', 'J', 'case1-jd');
+  const wildJokerJ = card('S', 'J', 'wild-j');
+  const case1Res = validateNaturalRummy3Cards(['case1-9d', 'case1-10d', 'case1-jd'], [c8D, c9D, c10D, cJD], wildJokerJ);
+  record(
+    cat19,
+    '19.1 Case 1: Selecting 9♦ 10♦ J♦ fails when hidden Wild Joker is J',
+    case1Res.valid === false && case1Res.error?.includes('Wild Joker') === true
+  );
+
+  // CASE 2: Visible cards: 8♠ 9♠ 10♠. Hidden Wild Joker is 9. Selecting 8♠ 9♠ 10♠ must FAIL.
+  const c8S = card('S', '8', 'case2-8s');
+  const c9S = card('S', '9', 'case2-9s');
+  const c10S = card('S', '10', 'case2-10s');
+  const wildJoker9 = card('H', '9', 'wild-9');
+  const case2Res = validateNaturalRummy3Cards(['case2-8s', 'case2-9s', 'case2-10s'], [c8S, c9S, c10S], wildJoker9);
+  record(
+    cat19,
+    '19.2 Case 2: Selecting 8♠ 9♠ 10♠ fails when hidden Wild Joker is 9',
+    case2Res.valid === false && case2Res.error?.includes('Wild Joker') === true
+  );
+
+  // CASE 3: Hidden Wild Joker is 5. Selecting 3♣ 4♣ 5♣ must FAIL because 5♣ is Wild.
+  const c3C = card('C', '3', 'case3-3c');
+  const c4C = card('C', '4', 'case3-4c');
+  const c5C = card('C', '5', 'case3-5c');
+  const wildJoker5 = card('D', '5', 'wild-5');
+  const case3Res = validateNaturalRummy3Cards(['case3-3c', 'case3-4c', 'case3-5c'], [c3C, c4C, c5C], wildJoker5);
+  record(
+    cat19,
+    '19.3 Case 3: Selecting 3♣ 4♣ 5♣ fails when hidden Wild Joker is 5',
+    case3Res.valid === false && case3Res.error?.includes('Wild Joker') === true
+  );
+
+  // CASE 4: Hidden Wild Joker is 5. Selecting 8♦ 9♦ 10♦ must PASS.
+  const case4Res = validateNaturalRummy3Cards(['case1-8d', 'case1-9d', 'case1-10d'], [c8D, c9D, c10D], wildJoker5);
+  record(
+    cat19,
+    '19.4 Case 4: Selecting 8♦ 9♦ 10♦ passes when hidden Wild Joker is 5',
+    case4Res.valid === true
+  );
+
+  // CASE 5: Hidden Wild Joker is Ace. Selecting Q♥ K♥ A♥ must FAIL because A♥ is Wild.
+  const cQH = card('H', 'Q', 'case5-qh');
+  const cKH = card('H', 'K', 'case5-kh');
+  const cAH = card('H', 'A', 'case5-ah');
+  const wildJokerA = card('S', 'A', 'wild-a');
+  const case5Res = validateNaturalRummy3Cards(['case5-qh', 'case5-kh', 'case5-ah'], [cQH, cKH, cAH], wildJokerA);
+  record(
+    cat19,
+    '19.5 Case 5: Selecting Q♥ K♥ A♥ fails when hidden Wild Joker is Ace',
+    case5Res.valid === false && case5Res.error?.includes('Wild Joker') === true
+  );
+
+  // CASE 6: Hidden Wild Joker is Ace. Selecting 8♥ 9♥ 10♥ must PASS.
+  const c8H = card('H', '8', 'case6-8h');
+  const c9H = card('H', '9', 'case6-9h');
+  const c10H = card('H', '10', 'case6-10h');
+  const case6Res = validateNaturalRummy3Cards(['case6-8h', 'case6-9h', 'case6-10h'], [c8H, c9H, c10H], wildJokerA);
+  record(
+    cat19,
+    '19.6 Case 6: Selecting 8♥ 9♥ 10♥ passes when hidden Wild Joker is Ace',
+    case6Res.valid === true
+  );
+
+  // CASE 7: Selected cards contain a printed Joker. Must FAIL.
+  const printedJokerCard: Card = { id: 'pj-c7', suit: 'JOKER', rank: 'JOKER', isPrintedJoker: true, deckIndex: 0 };
+  const case7Res = validateNaturalRummy3Cards(['case6-8h', 'case6-9h', 'pj-c7'], [c8H, c9H, printedJokerCard], card('C', '2'));
+  record(
+    cat19,
+    '19.7 Case 7: Selected cards containing a printed Joker fails',
+    case7Res.valid === false && case7Res.error?.includes('Printed Joker') === true
+  );
+
+  // CASE 8: Selected cards are mixed suits. Must FAIL.
+  const case8Res = validateNaturalRummy3Cards(['case6-8h', 'case1-9d', 'case6-10h'], [c8H, c9D, c10H], card('C', '2'));
+  record(
+    cat19,
+    '19.8 Case 8: Mixed suit cards (8♥ 9♦ 10♥) fails',
+    case8Res.valid === false && case8Res.error?.includes('same suit') === true
+  );
+
+  // CASE 9: Selected cards are non-consecutive. Must FAIL.
+  const case9Res = validateNaturalRummy3Cards(['case1-8d', 'case1-10d', 'case1-jd'], [c8D, c10D, cJD], card('C', '2'));
+  record(
+    cat19,
+    '19.9 Case 9: Non-consecutive cards (8♦ 10♦ J♦) fails',
+    case9Res.valid === false && case9Res.error?.includes('consecutive') === true
+  );
+
+  // CASE 10: K-A-2 must FAIL.
+  const cK = card('S', 'K', 'c10-k');
+  const cA = card('S', 'A', 'c10-a');
+  const c2 = card('S', '2', 'c10-2');
+  const case10Res = validateNaturalRummy3Cards(['c10-k', 'c10-a', 'c10-2'], [cK, cA, c2], card('H', '7'));
+  record(
+    cat19,
+    '19.10 Case 10: Around-the-corner sequence (K-A-2) fails',
+    case10Res.valid === false
+  );
+
+  // CASE 11: A-2-3 must PASS when none of those physical cards is the Wild Joker.
+  const c3S = card('S', '3', 'c11-3');
+  const case11Res = validateNaturalRummy3Cards(['c10-a', 'c10-2', 'c11-3'], [cA, c2, c3S], card('H', '7'));
+  record(
+    cat19,
+    '19.11 Case 11: A-2-3 passes when none is the Wild Joker',
+    case11Res.valid === true
+  );
+
+  // CASE 12: Q-K-A must PASS when none of those physical cards is the Wild Joker.
+  const cQS = card('S', 'Q', 'c12-q');
+  const case12Res = validateNaturalRummy3Cards(['c12-q', 'c10-k', 'c10-a'], [cQS, cK, cA], card('H', '7'));
+  record(
+    cat19,
+    '19.12 Case 12: Q-K-A passes when none is the Wild Joker',
+    case12Res.valid === true
+  );
+
+  // 19.13 Open-Pile 2+1 Rummy Validation: Top discard card connects with 2 hand cards
+  const topDiscardOpen = card('C', '4', 'open-c4');
+  const handCardsForOpen = [c3C, c5C]; // 3♣ + 5♣ connects with 4♣ from discard to make 3♣ 4♣ 5♣
+  const openPileRes = validateNaturalRummy3Cards(
+    ['open-c4', 'case3-3c', 'case3-5c'],
+    [topDiscardOpen, ...handCardsForOpen],
+    card('H', 'K')
+  );
+  record(
+    cat19,
+    '19.13 Open Pile Rummy: Discard 4♣ + Hand 3♣ 5♣ forms valid natural 3-card sequence',
+    openPileRes.valid === true
+  );
+
   return results;
 }

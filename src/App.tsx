@@ -27,6 +27,8 @@ import { ChatPanel } from './components/ChatPanel';
 import { DeclarationFlowModal } from './components/DeclarationFlowModal';
 import { TurnOrderModal } from './components/TurnOrderModal';
 import { RummyRevealModal } from './components/RummyRevealModal';
+import { FinalReviewModal } from './components/FinalReviewModal';
+import { SelectOpenPileRummyModal } from './components/SelectOpenPileRummyModal';
 import { AlertCircle, WifiOff } from 'lucide-react';
 
 export default function App() {
@@ -49,6 +51,11 @@ export default function App() {
   const [declarationModalOpen, setDeclarationModalOpen] = useState<boolean>(false);
   const [initialClosingCardId, setInitialClosingCardId] = useState<string | null>(null);
   const [isStartingNextRound, setIsStartingNextRound] = useState<boolean>(false);
+
+  // Open-Pile Rummy Selection Modal State (Priority 2)
+  const [openPileRummyModalOpen, setOpenPileRummyModalOpen] = useState<boolean>(false);
+  const [openPileRummyError, setOpenPileRummyError] = useState<string | null>(null);
+  const [isOpenPileDrawing, setIsOpenPileDrawing] = useState<boolean>(false);
 
   // Initial room code from query params (e.g. ?room=A7K92P)
   const [urlRoomCode, setUrlRoomCode] = useState<string>('');
@@ -81,12 +88,23 @@ export default function App() {
       setIsStartingNextRound(false);
       localStorage.setItem('rummy_current_room', state.roomCode);
 
+      // Auto-close open pile rummy modal when draw phase ends or round shifts
+      if (state.turnPhase === 'DISCARD' || state.phase !== 'PLAYING') {
+        setOpenPileRummyModalOpen(false);
+        setIsOpenPileDrawing(false);
+        setOpenPileRummyError(null);
+      }
+
       // Auto show round end modal when round concludes
       if (state.phase === 'ROUND_END' || state.phase === 'MATCH_OVER') {
         setShowRoundEnd(true);
         setDeclarationModalOpen(false);
       } else if (state.phase === 'PLAYING') {
         setShowRoundEnd(false);
+      }
+
+      if (state.awaitingFinalReview) {
+        setDeclarationModalOpen(false);
       }
     });
 
@@ -98,6 +116,8 @@ export default function App() {
 
     socket.on('game:error', (data: { message: string }) => {
       setIsStartingNextRound(false);
+      setIsOpenPileDrawing(false);
+      setOpenPileRummyError(data.message);
       setErrorMessage(data.message);
       setTimeout(() => setErrorMessage(null), 4000);
     });
@@ -257,6 +277,10 @@ export default function App() {
             roomState={roomState}
             myPlayerId={myPlayerId}
             onDrawCard={handleDrawCard}
+            onOpenSelectOpenRummyModal={() => {
+              setOpenPileRummyError(null);
+              setOpenPileRummyModalOpen(true);
+            }}
             onOpenScoreboard={() => setShowScoreboard(true)}
             onOpenRules={() => setShowRules(true)}
             onOpenTests={() => setShowTests(true)}
@@ -317,6 +341,45 @@ export default function App() {
           initialSelectedCardId={initialClosingCardId}
           onClose={() => setDeclarationModalOpen(false)}
           onSubmitDeclaration={handleSubmitDeclaration}
+        />
+      )}
+
+      {/* Final Declaration Review Flow Modal */}
+      {roomState &&
+        roomState.awaitingFinalReview &&
+        roomState.finalReviewState &&
+        myPlayer && (
+          <FinalReviewModal
+            roomCode={roomState.roomCode}
+            myPlayerId={myPlayerId}
+            finalReviewState={roomState.finalReviewState}
+            wildJokerCard={roomState.wildJokerCard}
+            myCards={myPlayer.cards}
+          />
+        )}
+
+      {/* Open Discard Pile Rummy Selection Modal (Priority 2) */}
+      {openPileRummyModalOpen && roomState && myPlayer && (
+        <SelectOpenPileRummyModal
+          isOpen={openPileRummyModalOpen}
+          onClose={() => {
+            setOpenPileRummyModalOpen(false);
+            setOpenPileRummyError(null);
+          }}
+          topDiscardCard={
+            roomState.discardPile.length > 0
+              ? roomState.discardPile[roomState.discardPile.length - 1]
+              : null
+          }
+          myCards={myPlayer.cards}
+          wildJokerCard={roomState.wildJokerCard}
+          onConfirm={(selectedHandCardIds) => {
+            setIsOpenPileDrawing(true);
+            setOpenPileRummyError(null);
+            drawCardViaSocket(roomState.roomCode, myPlayerId, 'open', selectedHandCardIds);
+          }}
+          serverError={openPileRummyError}
+          isSubmitting={isOpenPileDrawing}
         />
       )}
 
