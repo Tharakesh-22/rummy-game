@@ -122,6 +122,7 @@ export interface HiddenJokerPlayerStatus {
   canDrawFromOpenPile: boolean;
   wildJokerRevealedToPlayer: boolean;
   hasDrawnThisTurn: boolean;
+  openingTurnOpenPilePrivilegeUsed?: boolean;
 }
 
 export interface HiddenJokerState {
@@ -153,7 +154,7 @@ export interface RummyRevealEvent {
   playerName: string;
   rummyCardIds: string[];
   rummyCards: Card[];
-  wildJoker: Card;
+  wildJoker: Card | null;
   alreadyDrawnThisTurn: boolean;
   message?: string;
 }
@@ -195,4 +196,6 @@ export interface GameRoomState {
   };
   roundResult: RoundResult | null;
   chatMessages: ChatMessage[];
+  submittedPlayerIds?: string[];
+  awaitingFinalReview?: boolean;
 }

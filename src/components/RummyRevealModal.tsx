@@ -4,17 +4,23 @@ import { CardView } from './CardView';
 import { Sparkles, Eye, CheckCircle2, Lock, Unlock, X } from 'lucide-react';
 
 interface RummyRevealModalProps {
-  revealData: RummyRevealEvent;
-  currentUserId: string;
+  revealData?: RummyRevealEvent;
+  event?: RummyRevealEvent;
+  currentUserId?: string;
+  myPlayerId?: string;
   onClose: () => void;
 }
 
 export const RummyRevealModal: React.FC<RummyRevealModalProps> = ({
   revealData,
+  event,
   currentUserId,
+  myPlayerId,
   onClose,
 }) => {
-  const isMe = revealData.playerId === currentUserId;
+  const data = (revealData || event)!;
+  const userId = currentUserId || myPlayerId || '';
+  const isMe = data.playerId === userId;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3 bg-black/85 backdrop-blur-md animate-in fade-in duration-200">
@@ -41,10 +47,18 @@ export const RummyRevealModal: React.FC<RummyRevealModalProps> = ({
           </div>
 
           <h2 className="text-xl sm:text-2xl font-black font-display text-[#FAFBFB]">
-            {isMe ? 'You Revealed a Pure Rummy!' : `${revealData.playerName} Revealed a Rummy!`}
+            {data.wildJoker
+              ? isMe
+                ? 'You Revealed the Wild Joker!'
+                : `${data.playerName} Revealed the Wild Joker!`
+              : isMe
+              ? 'You Established a Natural Rummy!'
+              : `${data.playerName} Established a Natural Rummy!`}
           </h2>
           <p className="text-xs sm:text-sm text-[#8FA399] mt-1">
-            Valid natural sequence confirmed by server without using any Wild Joker.
+            {data.wildJoker
+              ? 'Valid natural sequence confirmed by server without using any Wild Joker.'
+              : 'Valid natural sequence formed with the open discard card. The Wild Joker remains hidden.'}
           </p>
         </div>
 
@@ -55,7 +69,7 @@ export const RummyRevealModal: React.FC<RummyRevealModalProps> = ({
           </span>
 
           <div className="flex items-center justify-center gap-2 flex-wrap">
-            {revealData.rummyCards.map((c) => (
+            {data.rummyCards.map((c) => (
               <div key={c.id} className="scale-95 sm:scale-100">
                 <CardView card={c} size="md" />
               </div>
@@ -63,34 +77,50 @@ export const RummyRevealModal: React.FC<RummyRevealModalProps> = ({
           </div>
         </div>
 
-        {/* Revealed Wild Joker Card */}
-        <div className="p-3.5 bg-gradient-to-r from-[#1A1F13] via-[#242A16] to-[#1A1F13] border-2 border-[#D4AF37]/60 rounded-xl mb-4 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <div className="scale-90">
-              <CardView card={revealData.wildJoker} isWildJokerCard size="md" />
-            </div>
+        {/* Revealed Wild Joker Card (if revealed) or Hidden Notice */}
+        {data.wildJoker ? (
+          <div className="p-3.5 bg-gradient-to-r from-[#1A1F13] via-[#242A16] to-[#1A1F13] border-2 border-[#D4AF37]/60 rounded-xl mb-4 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <div className="scale-90">
+                <CardView card={data.wildJoker} isWildJokerCard size="md" />
+              </div>
 
-            <div>
-              <div className="text-xs sm:text-sm font-black text-[#D4AF37] uppercase tracking-wide flex items-center gap-1">
-                <Eye className="w-4 h-4 text-[#D4AF37]" />
-                <span>Wild Joker Revealed</span>
-              </div>
-              <div className="text-xs text-[#EAECEB] font-semibold mt-0.5">
-                Rank <span className="text-[#D4AF37] font-bold font-mono">{revealData.wildJoker.rank}</span> is Wild Joker for all suits
-              </div>
-              <div className="text-[10px] text-[#8FA399] mt-0.5">
-                Now publicly visible on the table surface for all players.
+              <div>
+                <div className="text-xs sm:text-sm font-black text-[#D4AF37] uppercase tracking-wide flex items-center gap-1">
+                  <Eye className="w-4 h-4 text-[#D4AF37]" />
+                  <span>Wild Joker Revealed</span>
+                </div>
+                <div className="text-xs text-[#EAECEB] font-semibold mt-0.5">
+                  Rank <span className="text-[#D4AF37] font-bold font-mono">{data.wildJoker.rank}</span> is Wild Joker for all suits
+                </div>
+                <div className="text-[10px] text-[#8FA399] mt-0.5">
+                  Now publicly visible on the table surface for all players.
+                </div>
               </div>
             </div>
           </div>
-        </div>
+        ) : (
+          <div className="p-3 bg-[#111A15] border border-[#23352B] rounded-xl mb-4 flex items-center gap-3">
+            <div className="p-2 bg-[#18261E] rounded-lg text-[#D4AF37]">
+              <Lock className="w-5 h-5 text-[#D4AF37]" />
+            </div>
+            <div>
+              <div className="text-xs sm:text-sm font-bold text-[#FAFBFB] flex items-center gap-1.5">
+                <span>Wild Joker Remains Hidden</span>
+              </div>
+              <p className="text-[11px] text-[#8FA399] mt-0.5">
+                Natural Rummy was established via open pile. The Wild Joker is still secret and can be revealed on an eligible turn before drawing.
+              </p>
+            </div>
+          </div>
+        )}
 
         {/* Status Notice Banner */}
         <div className="p-3 bg-[#131F1A] border border-[#243B30] rounded-xl flex items-start gap-2.5 mb-4">
           <Unlock className="w-4 h-4 text-[#52B788] shrink-0 mt-0.5" />
           <div className="text-xs text-[#C8D6CF]">
             {isMe ? (
-              revealData.alreadyDrawnThisTurn ? (
+              data.alreadyDrawnThisTurn ? (
                 <span>
                   <strong>Open Discard Pile Unlocked!</strong> You have already drawn a card this turn, so you can draw from the open discard pile starting from your <strong>next turn</strong>.
                 </span>
@@ -101,7 +131,7 @@ export const RummyRevealModal: React.FC<RummyRevealModalProps> = ({
               )
             ) : (
               <span>
-                <strong>{revealData.playerName}</strong> has unlocked access to the open discard pile. Other players must reveal their own natural Rummy to unlock the open pile.
+                <strong>{data.playerName}</strong> has unlocked access to the open discard pile. Other players must reveal their own natural Rummy to unlock the open pile.
               </span>
             )}
           </div>

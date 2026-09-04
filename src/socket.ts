@@ -89,6 +89,34 @@ export function declareHandViaSocket(
   });
 }
 
+export function submitFinalHandViaSocket(
+  roomCode: string,
+  playerId: string,
+  groups: any[],
+  ungroupedCardIds?: string[]
+) {
+  const s = getSocket();
+  s.emit('game:submitFinalHand', {
+    roomCode,
+    playerId,
+    groups,
+    ungroupedCardIds,
+  });
+}
+
+export function updatePlayerGroupsViaSocket(
+  roomCode: string,
+  playerId: string,
+  groups: string[][]
+) {
+  const s = getSocket();
+  s.emit('game:updateGroups', {
+    roomCode,
+    playerId,
+    groups,
+  });
+}
+
 export function sendChatViaSocket(roomCode: string, senderId: string, text: string) {
   const s = getSocket();
   s.emit('chat:send', { roomCode, senderId, text });
@@ -97,7 +125,6 @@ export function sendChatViaSocket(roomCode: string, senderId: string, text: stri
 export function requestRevealHiddenJokerViaSocket(roomCode: string, playerId: string) {
   const s = getSocket();
   s.emit('hiddenJoker:requestReveal', { roomCode, playerId });
-  s.emit('game:reveal-hidden-joker', { roomCode, playerId });
 }
 
 export function continueTurnOrderViaSocket(roomCode: string, playerId: string) {

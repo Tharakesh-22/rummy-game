@@ -164,6 +164,33 @@ async function startServer() {
       }
     );
 
+    socket.on(
+      'game:submitFinalHand',
+      (data: {
+        roomCode: string;
+        playerId: string;
+        groups: any[];
+        ungroupedCardIds?: string[];
+      }) => {
+        const result = roomManager.playerSubmitFinalHand(
+          data.roomCode,
+          data.playerId,
+          data.groups,
+          data.ungroupedCardIds
+        );
+        if (!result.success) {
+          socket.emit('game:error', { message: result.error });
+        }
+      }
+    );
+
+    socket.on(
+      'game:updateGroups',
+      (data: { roomCode: string; playerId: string; groups: string[][] }) => {
+        roomManager.playerUpdateGroups(data.roomCode, data.playerId, data.groups);
+      }
+    );
+
     socket.on('chat:send', (data: { roomCode: string; senderId: string; text: string }) => {
       roomManager.addChatMessage(data.roomCode, data.senderId, data.text);
     });

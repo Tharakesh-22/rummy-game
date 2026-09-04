@@ -1,12 +1,19 @@
 import { Card, Player, PlayerScoreSummary, RoundResult } from './types';
-import { evaluate13CardHand, evaluateLosingHand } from './handEvaluator';
+import { evaluate13CardHand } from './handEvaluator';
+import { validateSubmittedHand, SubmittedGroupInput } from './submittedHandValidator';
+
+export interface PlayerSubmissionData {
+  groups: (string[] | Card[] | SubmittedGroupInput)[];
+  ungroupedCardIds?: string[];
+}
 
 /**
  * Calculates scores for all players at the end of a round.
  * The winner receives 0 points.
- * All other active players are evaluated according to Section 8:
+ * All other active players are scored using their authoritative submitted grouping:
  * - Missing RUMMY or SECONDS => 80 points
- * - Has both RUMMY and SECONDS => sum of remaining ungrouped card points
+ * - Has both RUMMY and SECONDS => sum of remaining ungrouped card points (max 80)
+ * Server evaluates the exact submitted grouping and does not re-optimize or re-group.
  */
 export function calculateRoundScoring(
   players: Player[],
@@ -14,7 +21,8 @@ export function calculateRoundScoring(
   wildJokerCard: Card,
   roundNumber: number,
   maxPointLimit: number,
-  closingCard?: Card
+  closingCard?: Card,
+  submittedHands?: Record<string, PlayerSubmissionData>
 ): RoundResult {
   const winner = players.find((p) => p.id === winnerId);
   const playerScores: PlayerScoreSummary[] = [];
@@ -39,26 +47,67 @@ export function calculateRoundScoring(
       continue;
     }
 
+    const submission = submittedHands ? submittedHands[player.id] : undefined;
+
     if (player.id === winnerId) {
-      // Winner receives 0 points
-      const evalResult = evaluate13CardHand(player.cards, wildJokerCard);
+      // Winner receives 0 points and preserves declared grouping
+      let combinations = [];
+      let ungroupedCards: Card[] = [];
+      let hasSeconds = false;
+
+      if (submission && submission.groups.length > 0) {
+        const valRes = validateSubmittedHand(
+          player.cards,
+          submission.groups,
+          wildJokerCard,
+          submission.ungroupedCardIds
+        );
+        combinations = valRes.combinations;
+        ungroupedCards = valRes.ungroupedCards;
+        hasSeconds = valRes.hasSeconds;
+      } else if (player.groups && player.groups.length > 0) {
+        const valRes = validateSubmittedHand(player.cards, player.groups, wildJokerCard);
+        combinations = valRes.combinations;
+        ungroupedCards = valRes.ungroupedCards;
+        hasSeconds = valRes.hasSeconds;
+      } else {
+        const evalResult = evaluate13CardHand(player.cards, wildJokerCard);
+        combinations = evalResult.combinations;
+        ungroupedCards = evalResult.ungroupedCards;
+        hasSeconds = evalResult.hasSeconds;
+      }
+
       playerScores.push({
         playerId: player.id,
         playerName: player.name,
         hasRummy: true,
-        hasSeconds: evalResult.hasSeconds,
+        hasSeconds,
         roundPoints: 0,
         totalPoints: player.totalPoints,
         status: 'ACTIVE',
         hand: player.cards,
-        combinations: evalResult.combinations,
-        ungroupedCards: evalResult.ungroupedCards,
+        combinations,
+        ungroupedCards,
         isWinner: true,
         closingCard,
       });
     } else {
-      // Losing player evaluation: server searches all legal combinations to find minimum penalty
-      const evalResult = evaluateLosingHand(player.cards, wildJokerCard);
+      // Losing player evaluation: strictly score the player's submitted grouping without re-optimizing
+      let evalResult;
+      if (submission) {
+        evalResult = validateSubmittedHand(
+          player.cards,
+          submission.groups,
+          wildJokerCard,
+          submission.ungroupedCardIds
+        );
+      } else if (player.groups && player.groups.length > 0) {
+        evalResult = validateSubmittedHand(player.cards, player.groups, wildJokerCard);
+      } else {
+        // Fallback: no custom grouping submitted, all cards ungrouped -> 80 points penalty
+        evalResult = validateSubmittedHand(player.cards, [], wildJokerCard);
+      }
+
       const roundPoints = evalResult.calculatedPoints;
       const newTotal = player.totalPoints + roundPoints;
       const isEliminated = newTotal > maxPointLimit;
@@ -153,8 +202,8 @@ export function calculateInvalidDeclarationScoring(
         newlyEliminatedIds.push(player.id);
       }
 
-      // Evaluate their hand solely to display Rummy / Seconds status and reason
-      const evalResult = evaluateLosingHand(player.cards, wildJokerCard);
+      // Evaluate their hand using their groups solely to display Rummy / Seconds status and reason
+      const evalResult = validateSubmittedHand(player.cards, player.groups || [], wildJokerCard);
 
       playerScores.push({
         playerId: player.id,

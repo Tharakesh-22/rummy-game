@@ -2,9 +2,10 @@ import { Card, CombinationType, Suit, Rank } from './types';
 import { RANK_VALUE_MAP, isCardWildJoker } from './rules';
 
 /**
- * Checks if a group of cards is a valid RUMMY.
+ * Checks if a group of cards is a NATURAL RUMMY (Pure Sequence).
+ * Used strictly for Hidden Joker reveal and pure-sequence checks.
  *
- * RUMMY Requirements:
+ * Natural RUMMY Requirements:
  * 1. At least 3 natural cards.
  * 2. All cards must be of the same suit.
  * 3. All cards must be consecutive in rank.
@@ -14,10 +15,10 @@ import { RANK_VALUE_MAP, isCardWildJoker } from './rules';
  *    - High: Q-K-A (12, 13, 14)
  *    - K-A-2 is INVALID.
  */
-export function isRummy(cards: Card[], wildJokerCard?: Card | null): boolean {
+export function isNaturalRummy(cards: Card[], wildJokerCard?: Card | null): boolean {
   if (cards.length < 3) return false;
 
-  // Must NOT contain any Joker
+  // Must NOT contain any printed Joker or wild Joker
   for (const card of cards) {
     if (isCardWildJoker(card, wildJokerCard)) {
       return false;
@@ -77,19 +78,20 @@ function isConsecutiveList(sortedNumbers: number[]): boolean {
 }
 
 /**
- * Checks if a group of cards is a valid SECONDS combination.
+ * Checks if a group of cards forms a continuous same-suit sequence.
+ * Supports:
+ * - Pure sequences (no Jokers)
+ * - Joker-completed sequences (Wild Joker or printed Joker fills the missing rank).
  *
- * SECONDS Requirements:
+ * Requirements:
  * 1. At least 3 cards total.
- * 2. Contains at least one Joker (printed or wild) that substitutes for a missing card.
- * 3. Contains at least TWO natural cards establishing the sequence.
- * 4. All natural cards must have the same suit.
- * 5. Natural cards cannot have duplicate ranks.
- * 6. The Jokers must represent the appropriate missing cards needed to maintain the sequence.
- *    (i.e., natural cards + jokers can form a consecutive run of length L within valid Ace bounds).
- * 7. Classified as SECONDS, not RUMMY.
+ * 2. All natural cards must have the same suit.
+ * 3. Natural cards cannot have duplicate ranks.
+ * 4. If Jokers are present, requires at least 2 natural cards to establish suit and sequence.
+ * 5. Consecutive after assigning Jokers to missing ranks.
+ * 6. Ace-low (A-2-3) and Ace-high (Q-K-A) allowed; K-A-2 wraparound strictly INVALID.
  */
-export function isSeconds(cards: Card[], wildJokerCard?: Card | null): boolean {
+export function isValidSameSuitSequence(cards: Card[], wildJokerCard?: Card | null): boolean {
   if (cards.length < 3) return false;
 
   const jokers: Card[] = [];
@@ -103,13 +105,15 @@ export function isSeconds(cards: Card[], wildJokerCard?: Card | null): boolean {
     }
   }
 
-  // Must contain at least one Joker
-  if (jokers.length === 0) return false;
+  // If no Jokers, must be pure natural consecutive sequence
+  if (jokers.length === 0) {
+    return isNaturalRummy(cards, wildJokerCard);
+  }
 
-  // Must contain at least two natural cards establishing the sequence
+  // If Jokers present, must have at least 2 natural cards to establish suit and consecutive run
   if (naturals.length < 2) return false;
 
-  // All natural cards must share the same suit
+  // All natural cards must have the same suit
   const suit = naturals[0].suit;
   if (suit === 'JOKER') return false;
   for (const card of naturals) {
@@ -122,14 +126,13 @@ export function isSeconds(cards: Card[], wildJokerCard?: Card | null): boolean {
 
   const totalLength = cards.length;
 
-  // Try matching sequence in Ace-Low representation (A = 1 .. K = 13)
+  // Ace-Low window [1, 13]
   const lowValues = naturals.map((c) => RANK_VALUE_MAP[c.rank]).sort((a, b) => a - b);
   if (canFitInConsecutiveWindow(lowValues, totalLength, 1, 13)) {
     return true;
   }
 
-  // Try matching sequence in Ace-High representation (2 = 2 .. K = 13, A = 14)
-  // Only valid if Ace is involved or sequence reaches 14
+  // Ace-High window [2, 14]
   const highValues = naturals
     .map((c) => (c.rank === 'A' ? 14 : RANK_VALUE_MAP[c.rank]))
     .sort((a, b) => a - b);
@@ -138,6 +141,65 @@ export function isSeconds(cards: Card[], wildJokerCard?: Card | null): boolean {
   }
 
   return false;
+}
+
+/**
+ * Checks if a group of cards is a valid RUMMY combination for hand validation and scoring.
+ * Under Indian Rummy rules:
+ * 1. A pure natural sequence (no Jokers) is RUMMY.
+ * 2. Joker-Rummy Rule: A continuous same-suit sequence containing a Wild Joker
+ *    appearing in its natural continuous sequence (all cards same suit, no printed jokers)
+ *    is valid as RUMMY for declaration and final scoring.
+ * 3. Sequences containing printed Jokers or cross-suit Wild Jokers are SECONDS, not RUMMY.
+ */
+export function isRummy(cards: Card[], wildJokerCard?: Card | null): boolean {
+  if (cards.length < 3) return false;
+
+  // 1. Pure natural sequence (no jokers of any kind)
+  if (isNaturalRummy(cards, wildJokerCard)) {
+    return true;
+  }
+
+  // 2. Joker-Rummy Rule: Must NOT contain printed jokers
+  for (const c of cards) {
+    if (c.isPrintedJoker || c.suit === 'JOKER' || c.rank === 'JOKER') {
+      return false;
+    }
+  }
+
+  // All cards must have the exact same suit
+  const targetSuit = cards[0].suit;
+  for (const c of cards) {
+    if (c.suit !== targetSuit) {
+      return false;
+    }
+  }
+
+  // All cards must have unique ranks
+  const rankSet = new Set(cards.map((c) => c.rank));
+  if (rankSet.size !== cards.length) {
+    return false;
+  }
+
+  // Continuous same-suit sequence
+  return isValidConsecutiveSequence(cards);
+}
+
+/**
+ * Checks if a group of cards is a valid SECONDS combination.
+ *
+ * SECONDS Requirements:
+ * 1. At least 3 cards total.
+ * 2. Contains at least one Joker (printed or wild) that substitutes for a missing card.
+ * 3. Forms a valid continuous same-suit sequence.
+ */
+export function isSeconds(cards: Card[], wildJokerCard?: Card | null): boolean {
+  if (cards.length < 3) return false;
+
+  const hasJoker = cards.some((card) => isCardWildJoker(card, wildJokerCard));
+  if (!hasJoker) return false;
+
+  return isValidSameSuitSequence(cards, wildJokerCard);
 }
 
 /**
@@ -219,12 +281,35 @@ export function isDuplicateSet(cards: Card[], wildJokerCard?: Card | null): bool
 /**
  * Classifies a group of cards into:
  * 'RUMMY' | 'SECONDS' | 'DUPLICATE SETS' | null
+ * Optionally accepts intendedType to preserve player's specific classification when valid.
  */
 export function classifyCombination(
   cards: Card[],
-  wildJokerCard?: Card | null
+  wildJokerCard?: Card | null,
+  intendedType?: CombinationType
 ): CombinationType | null {
   if (cards.length < 3) return null;
+
+  if (intendedType === 'SECONDS') {
+    if (isSeconds(cards, wildJokerCard) || isRummy(cards, wildJokerCard)) {
+      return 'SECONDS';
+    }
+    return null;
+  }
+
+  if (intendedType === 'RUMMY') {
+    if (isRummy(cards, wildJokerCard)) {
+      return 'RUMMY';
+    }
+    return null;
+  }
+
+  if (intendedType === 'DUPLICATE SETS') {
+    if (isDuplicateSet(cards, wildJokerCard)) {
+      return 'DUPLICATE SETS';
+    }
+    return null;
+  }
 
   if (isRummy(cards, wildJokerCard)) {
     return 'RUMMY';

@@ -2,6 +2,7 @@ import React from 'react';
 import { GameRoomState, Player, Card } from '../game/types';
 import { CardView } from './CardView';
 import { SUIT_SYMBOLS } from '../game/rules';
+import { findNaturalRummyWithCard } from '../game/rummyDetector';
 import {
   Users,
   Trophy,
@@ -18,6 +19,7 @@ import {
   Loader2,
   Skull,
   Clock,
+  Sparkles,
 } from 'lucide-react';
 
 interface GameTableProps {
@@ -67,10 +69,18 @@ export const GameTable: React.FC<GameTableProps> = ({
   const isOpeningPlayer = myPlayerId === (roomState.openingPlayerId || roomState.hiddenJokerState?.openingPlayerId);
   const myHiddenState = roomState.hiddenJokerState?.players?.[myPlayerId];
   const hasRevealedRummy = myHiddenState?.rummyRevealed === true;
+  const isOpeningFirstTurn = isOpeningPlayer && myHiddenState?.openingTurnOpenPilePrivilegeUsed !== true;
+
+  // Check if candidate top discard card completes a natural Rummy with player's cards
+  const completesRummyWithTop = React.useMemo(() => {
+    if (!me?.cards || !topDiscard || hasRevealedRummy) return null;
+    return findNaturalRummyWithCard(me.cards, topDiscard, roomState.wildJokerCard);
+  }, [me?.cards, topDiscard, hasRevealedRummy, roomState.wildJokerCard]);
+
   const canDrawOpenPile =
     canDraw &&
     topDiscard !== null &&
-    (!isHiddenJokerMode || isOpeningPlayer || hasRevealedRummy);
+    (!isHiddenJokerMode || isOpeningFirstTurn || hasRevealedRummy || completesRummyWithTop !== null);
 
   const [openPileLockedNotice, setOpenPileLockedNotice] = React.useState<boolean>(false);
 
@@ -349,7 +359,7 @@ export const GameTable: React.FC<GameTableProps> = ({
             <div className="flex flex-col items-center gap-1">
               <span className="text-[10px] sm:text-[11px] font-bold text-[#8FA399] uppercase tracking-wider flex items-center gap-1">
                 <span>Discard ({roomState.discardPile.length})</span>
-                {isHiddenJokerMode && !isOpeningPlayer && !hasRevealedRummy && (
+                {isHiddenJokerMode && !isOpeningFirstTurn && !hasRevealedRummy && !completesRummyWithTop && (
                   <Lock className="w-3 h-3 text-[#E07A7A]" />
                 )}
               </span>
@@ -360,14 +370,18 @@ export const GameTable: React.FC<GameTableProps> = ({
                 className={`relative transition-transform select-none ${
                   canDraw && topDiscard
                     ? canDrawOpenPile
-                      ? 'cursor-pointer hover:scale-105 active:scale-95 ring-2 ring-[#D4AF37] ring-offset-2 ring-offset-[#0A0F0D] rounded-xl'
+                      ? completesRummyWithTop
+                        ? 'cursor-pointer hover:scale-105 active:scale-95 ring-2 ring-[#52B788] ring-offset-2 ring-offset-[#0A0F0D] rounded-xl'
+                        : 'cursor-pointer hover:scale-105 active:scale-95 ring-2 ring-[#D4AF37] ring-offset-2 ring-offset-[#0A0F0D] rounded-xl'
                       : 'cursor-pointer opacity-80 hover:opacity-100 ring-2 ring-[#E07A7A]/50 rounded-xl'
                     : ''
                 }`}
                 title={
                   canDraw && topDiscard
                     ? canDrawOpenPile
-                      ? 'Tap to draw from discard pile'
+                      ? completesRummyWithTop
+                        ? 'Completes a natural Rummy! Tap to draw and reveal.'
+                        : 'Tap to draw from discard pile'
                       : 'Locked: Reveal a natural Rummy to unlock open pile'
                     : 'Discard pile'
                 }
@@ -380,17 +394,24 @@ export const GameTable: React.FC<GameTableProps> = ({
                       size="md"
                     />
 
-                    {/* Lock overlay if in Hidden Joker mode and user cannot draw open */}
-                    {isHiddenJokerMode && !isOpeningPlayer && !hasRevealedRummy && (
-                      <div className="absolute inset-0 bg-black/60 backdrop-blur-[1px] rounded-lg flex flex-col items-center justify-center p-1 text-center">
-                        <Lock className="w-4 h-4 text-[#E07A7A] mb-0.5" />
-                        <span className="text-[8px] font-black text-[#E07A7A] uppercase leading-tight">
-                          LOCKED
-                        </span>
-                        <span className="text-[6.5px] text-[#C8D6CF] leading-tight mt-0.5">
-                          Rummy needed
-                        </span>
-                      </div>
+                    {/* Overlay in Hidden Joker mode when user has not revealed a Rummy */}
+                    {isHiddenJokerMode && !isOpeningFirstTurn && !hasRevealedRummy && (
+                      completesRummyWithTop ? (
+                        <div className="absolute -top-2 left-1/2 -translate-x-1/2 whitespace-nowrap bg-[#1B382B] border border-[#2D6A4F] text-[#74C69D] text-[8px] font-extrabold px-1.5 py-0.2 rounded-full shadow flex items-center gap-0.5">
+                          <Sparkles className="w-2.5 h-2.5 text-[#52B788]" />
+                          <span>RUMMY</span>
+                        </div>
+                      ) : (
+                        <div className="absolute inset-0 bg-black/60 backdrop-blur-[1px] rounded-lg flex flex-col items-center justify-center p-1 text-center">
+                          <Lock className="w-4 h-4 text-[#E07A7A] mb-0.5" />
+                          <span className="text-[8px] font-black text-[#E07A7A] uppercase leading-tight">
+                            LOCKED
+                          </span>
+                          <span className="text-[6.5px] text-[#C8D6CF] leading-tight mt-0.5">
+                            Rummy needed
+                          </span>
+                        </div>
+                      )
                     )}
                   </div>
                 ) : (
@@ -402,12 +423,22 @@ export const GameTable: React.FC<GameTableProps> = ({
 
               {canDraw && topDiscard && (
                 canDrawOpenPile ? (
-                  <button
-                    onClick={handleOpenPileClick}
-                    className="min-h-[32px] px-3 py-0.5 bg-[#D4AF37] hover:bg-[#E5C158] text-[#0A0F0D] font-extrabold text-[11px] rounded-lg shadow-md cursor-pointer transition"
-                  >
-                    TAKE
-                  </button>
+                  completesRummyWithTop ? (
+                    <button
+                      onClick={handleOpenPileClick}
+                      className="min-h-[32px] px-2.5 py-0.5 bg-gradient-to-r from-[#2D6A4F] to-[#52B788] hover:from-[#357A5B] hover:to-[#74C69D] text-white font-extrabold text-[10px] sm:text-[11px] rounded-lg shadow-md cursor-pointer transition flex items-center gap-1"
+                    >
+                      <Sparkles className="w-3 h-3 text-[#D4AF37]" />
+                      <span>TAKE (RUMMY)</span>
+                    </button>
+                  ) : (
+                    <button
+                      onClick={handleOpenPileClick}
+                      className="min-h-[32px] px-3 py-0.5 bg-[#D4AF37] hover:bg-[#E5C158] text-[#0A0F0D] font-extrabold text-[11px] rounded-lg shadow-md cursor-pointer transition"
+                    >
+                      TAKE
+                    </button>
+                  )
                 ) : (
                   <button
                     onClick={handleOpenPileClick}
@@ -427,7 +458,7 @@ export const GameTable: React.FC<GameTableProps> = ({
               <div className="flex items-center gap-2 text-left">
                 <Lock className="w-4 h-4 text-[#E07A7A] shrink-0" />
                 <span className="text-[11px] text-[#F3C5C5]">
-                  <strong>Open Pile Locked:</strong> In Hidden Joker mode, you must reveal a valid natural Rummy to draw from the open discard pile. (Only the opening player has initial access).
+                  <strong>Open Pile Locked:</strong> In Hidden Joker mode, you must reveal a valid natural Rummy to draw from the open discard pile, unless this card completes a natural Rummy. (The opening player's special privilege only applies on their first turn).
                 </span>
               </div>
               <button

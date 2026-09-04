@@ -26,12 +26,11 @@ export function findNaturalRummy(
 ): Card[] | null {
   if (!hand || hand.length < 3) return null;
 
-  // 1. Filter to natural cards only
+  // 1. Filter to natural cards only (no printed jokers)
   const naturalCards = hand.filter((c) => {
     if (!c) return false;
     if (c.isPrintedJoker) return false;
     if (c.suit === 'JOKER' || c.rank === 'JOKER') return false;
-    if (wildJokerCard && isCardWildJoker(c, wildJokerCard)) return false;
     return true;
   });
 
@@ -64,11 +63,10 @@ export function findNaturalRummy(
 }
 
 /**
- * Searches cards of a single suit for a valid consecutive run of length >= 3.
+ * Searches cards of a single suit for all valid consecutive runs of length >= 3.
  * Handles duplicate cards (from multiple decks) and Ace-low / Ace-high.
  */
-function findConsecutiveSequenceInSuit(cards: Card[]): Card[] | null {
-  // Map ranks to their representative card object (picking the first instance if duplicates exist)
+function getAllConsecutiveSequencesInSuit(cards: Card[]): Card[][] {
   const rankCardMap = new Map<number, Card>();
   let hasAce = false;
   let aceCard: Card | null = null;
@@ -129,23 +127,66 @@ function findConsecutiveSequenceInSuit(cards: Card[]): Card[] | null {
     }
   }
 
-  if (candidateRuns.length === 0) return null;
-
-  // Deterministically select the best / first valid sequence (prioritize standard run or first found)
-  // For display, return the exact Card objects
-  const selectedRun = candidateRuns[0];
-  const resultCards: Card[] = [];
-
-  for (const rankVal of selectedRun) {
-    if (rankVal === 14) {
-      resultCards.push(aceCard!);
-    } else {
-      const card = rankCardMap.get(rankVal);
-      if (card) resultCards.push(card);
+  const resultSequences: Card[][] = [];
+  for (const run of candidateRuns) {
+    const resultCards: Card[] = [];
+    for (const rankVal of run) {
+      if (rankVal === 14) {
+        resultCards.push(aceCard!);
+      } else {
+        const card = rankCardMap.get(rankVal);
+        if (card) resultCards.push(card);
+      }
+    }
+    if (resultCards.length >= 3) {
+      resultSequences.push(resultCards);
     }
   }
 
-  return resultCards.length >= 3 ? resultCards : null;
+  return resultSequences;
+}
+
+function findConsecutiveSequenceInSuit(cards: Card[]): Card[] | null {
+  const allRuns = getAllConsecutiveSequencesInSuit(cards);
+  return allRuns.length > 0 ? allRuns[0] : null;
+}
+
+/**
+ * Authoritative check to determine whether adding a candidate open-pile card to a player's
+ * hand immediately creates at least one valid natural Rummy containing that card.
+ *
+ * Rules:
+ * - The new card cannot be a printed Joker or match the Wild Joker rank.
+ * - The returned sequence must be pure natural cards (>= 3 consecutive cards of same suit).
+ * - The returned sequence MUST contain the newly drawn card.
+ */
+export function findNaturalRummyWithCard(
+  hand: Card[],
+  newCard: Card | null | undefined,
+  wildJokerCard?: Card | null
+): Card[] | null {
+  if (!newCard) return null;
+  // If the candidate card itself is a printed Joker, it cannot form a natural rummy
+  if (newCard.isPrintedJoker || newCard.suit === 'JOKER' || newCard.rank === 'JOKER') {
+    return null;
+  }
+
+  const combined = [...hand, newCard];
+
+  // Filter to natural cards of the exact suit of the new card (excluding printed jokers)
+  const sameSuitCards = combined.filter((c) => {
+    if (!c) return false;
+    if (c.isPrintedJoker) return false;
+    if (c.suit === 'JOKER' || c.rank === 'JOKER') return false;
+    return c.suit === newCard.suit;
+  });
+
+  if (sameSuitCards.length < 3) return null;
+
+  const allRuns = getAllConsecutiveSequencesInSuit(sameSuitCards);
+  // Find a sequence that contains newCard
+  const matchingRun = allRuns.find((run) => run.some((c) => c.id === newCard.id));
+  return matchingRun || null;
 }
 
 /**
