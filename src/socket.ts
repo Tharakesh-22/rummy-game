@@ -60,8 +60,8 @@ export function startRoomViaSocket(roomCode: string, playerId: string) {
 export function startNextRoundViaSocket(roomCode: string, playerId: string) {
   const s = getSocket();
   s.emit('room:start-next-round', { roomCode, playerId });
-  s.emit('game:nextRound', { roomCode, playerId });
 }
+
 
 export function drawCardViaSocket(
   roomCode: string,

@@ -114,7 +114,7 @@ async function startServer() {
     };
 
     socket.on('room:start-next-round', handleStartNextRound);
-    socket.on('game:nextRound', handleStartNextRound);
+    
     socket.on('game:start-next-round', handleStartNextRound);
 
     socket.on('room:leave', (data: { roomCode: string; playerId: string }) => {

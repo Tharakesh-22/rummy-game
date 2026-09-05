@@ -1,7 +1,10 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { Card } from '../game/types';
 import { CardView } from './CardView';
-import { validateNaturalRummy3Cards, findAll3CardNaturalRummysWithCard } from '../game/rummyDetector';
+import {
+  validateOpenPileRummy3Cards,
+  findAll3CardOpenPileRummysWithCard,
+} from '../game/rummyDetector';
 import { RANK_VALUE_MAP } from '../game/rules';
 import { CheckCircle2, AlertCircle, Sparkles, X, ChevronRight, Layers, Check } from 'lucide-react';
 
@@ -29,11 +32,12 @@ export const SelectOpenPileRummyModal: React.FC<SelectOpenPileRummyModalProps> =
   const [selectedHandCardIds, setSelectedHandCardIds] = useState<Set<string>>(new Set());
   const [localError, setLocalError] = useState<string | null>(null);
 
-  // Discover all distinct 3-card natural Rummy combinations formed by topDiscardCard + 2 hand cards
+  // Discover all distinct 3-card Open-Pile Rummy combinations.
+  // Wild-rank cards are allowed; only printed Jokers are excluded by the validator.
   const availableRummyOptions = useMemo(() => {
     if (!topDiscardCard) return [];
-    return findAll3CardNaturalRummysWithCard(myCards, topDiscardCard, wildJokerCard);
-  }, [topDiscardCard, myCards, wildJokerCard]);
+    return findAll3CardOpenPileRummysWithCard(myCards, topDiscardCard);
+  }, [topDiscardCard, myCards]);
 
   // Reset or pre-select when modal opens or top discard card changes
   useEffect(() => {
@@ -108,10 +112,9 @@ export const SelectOpenPileRummyModal: React.FC<SelectOpenPileRummyModalProps> =
   // Real-time authoritative Natural Rummy validation
   const validation = useMemo(() => {
     if (selectedHandCardIds.size !== 2) return null;
-    return validateNaturalRummy3Cards(
+    return validateOpenPileRummy3Cards(
       all3CardIds,
-      [topDiscardCard, ...myCards],
-      wildJokerCard
+      [topDiscardCard, ...myCards]
     );
   }, [all3CardIds, topDiscardCard, myCards, wildJokerCard, selectedHandCardIds.size]);
 

@@ -11,7 +11,7 @@ import {
   RotateCcw,
   Loader2,
 } from 'lucide-react';
-import { validateNaturalRummy3Cards } from '../game/rummyDetector';
+
 import { RANK_VALUE_MAP, isCardWildJoker } from '../game/rules';
 
 interface SelectRummyModalProps {
@@ -65,15 +65,75 @@ export const SelectRummyModal: React.FC<SelectRummyModalProps> = ({
     setLocalError(null);
   };
 
-  // Advisory real-time client-side validation using authoritative rules
+  // Client-side structural validation only.
+  // In Hidden Joker mode, the secret Wild Joker must remain server-only.
+  // The server performs the authoritative natural-Rummy validation.
   const clientValidation = useMemo(() => {
     if (selectedIds.size !== 3) return null;
-    return validateNaturalRummy3Cards(
-      Array.from(selectedIds),
-      cards,
-      wildJokerCard
+
+    const selectedCards = Array.from(selectedIds)
+      .map((id) => cards.find((card) => card.id === id))
+      .filter((card): card is Card => Boolean(card));
+
+    if (selectedCards.length !== 3) {
+      return {
+        valid: false,
+        error: 'The selected cards could not be verified.',
+      };
+    }
+
+    // Printed Jokers can never be part of a natural Rummy.
+    if (selectedCards.some((card) => card.isPrintedJoker || card.rank === 'JOKER' || card.suit === 'JOKER')) {
+      return {
+        valid: false,
+        error: 'A natural Rummy cannot contain a Joker.',
+      };
+    }
+
+    // All cards must have the same suit.
+    const sameSuit = selectedCards.every(
+      (card) => card.suit === selectedCards[0].suit
     );
-  }, [selectedIds, cards, wildJokerCard]);
+
+    if (!sameSuit) {
+      return {
+        valid: false,
+        error: 'The selected cards must all have the same suit.',
+      };
+    }
+
+    // Check consecutive ranks, including A-2-3 and Q-K-A.
+    const values = selectedCards
+      .map((card) => RANK_VALUE_MAP[card.rank] ?? 0)
+      .sort((a, b) => a - b);
+
+    const isLowAceSequence =
+      values[0] === 1 &&
+      values[1] === 2 &&
+      values[2] === 3;
+
+    const isHighAceSequence =
+      values[0] === 1 &&
+      values[1] === 12 &&
+      values[2] === 13;
+
+    const isNormalSequence =
+      values[1] === values[0] + 1 &&
+      values[2] === values[1] + 1;
+
+    if (!isLowAceSequence && !isHighAceSequence && !isNormalSequence) {
+      return {
+        valid: false,
+        error:
+          'The selected cards do not form a consecutive sequence (e.g. 2-3-4, A-2-3, or Q-K-A).',
+      };
+    }
+
+    return {
+      valid: true,
+      cards: selectedCards,
+    };
+  }, [selectedIds, cards]);
 
   // Button rules: Enabled ONLY when exactly 3 valid natural Rummy cards are selected
   const canSubmit = selectedIds.size === 3 && clientValidation?.valid === true;
@@ -193,7 +253,7 @@ export const SelectRummyModal: React.FC<SelectRummyModalProps> = ({
                 <>
                   <CheckCircle2 className="w-4 h-4 text-[#52B788] shrink-0" />
                   <span className="font-semibold text-xs sm:text-sm">
-                    Valid 3-card natural Rummy sequence ready to show!
+                    Sequence structure is valid. The server will perform the final natural Rummy verification.
                   </span>
                 </>
               ) : (

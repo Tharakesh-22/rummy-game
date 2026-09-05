@@ -12,6 +12,7 @@ import {
   RummyRevealEvent,
   FinalReviewState,
   FinalReviewPlayerDecision,
+  RoundScoreRecord,
 } from '../src/game/types';
 import { dealCards } from '../src/game/deck';
 import { evaluate13CardHand } from '../src/game/handEvaluator';
@@ -23,7 +24,14 @@ import {
 } from '../src/game/scoring';
 import { validateSubmittedHand, SubmittedGroupInput } from '../src/game/submittedHandValidator';
 import { getCardPointValue, isCardWildJoker, isPrintedJoker, getEffectiveWildJokerRank, SUIT_SYMBOLS } from '../src/game/rules';
-import { findNaturalRummy, findNaturalRummyWithCard, find3CardNaturalRummyWithCard, validateNaturalRummy3Cards } from '../src/game/rummyDetector';
+import {
+  findNaturalRummy,
+  findNaturalRummyWithCard,
+  find3CardNaturalRummyWithCard,
+  findAll3CardOpenPileRummysWithCard,
+  validateNaturalRummy3Cards,
+  validateOpenPileRummy3Cards,
+} from '../src/game/rummyDetector';
 import { runTurnOrderMiniGame, calculateRotatedTurnOrder } from '../src/game/turnOrder';
 
 interface ServerRoom {
@@ -58,6 +66,7 @@ interface ServerRoom {
   submittedPlayerIds?: string[];
   awaitingFinalReview?: boolean;
   finalReviewState?: FinalReviewState | null;
+  roundHistory: RoundScoreRecord[];
 }
 
 export class RoomManager {
@@ -119,6 +128,7 @@ export class RoomManager {
         revealedCards: [],
         players: {},
       },
+      roundHistory: [],
       turnOrderSelection: null,
       roundResult: null,
       chatMessages: [
@@ -651,11 +661,10 @@ export class RoomManager {
 
           // For bot player, if no handCardIds provided, auto-detect 3-card natural rummy with topDiscard
           if ((!candidateIds || candidateIds.length !== 2) && currentPlayer.isBot) {
-            const botRummy3 = find3CardNaturalRummyWithCard(
+            const botRummy3 = findAll3CardOpenPileRummysWithCard(
               currentPlayer.cards,
-              topDiscard,
-              room.secretWildJoker
-            );
+              topDiscard
+            )[0];
             if (botRummy3) {
               candidateIds = botRummy3.filter((c) => c.id !== topDiscard.id).map((c) => c.id);
             }
@@ -668,11 +677,13 @@ export class RoomManager {
             };
           }
 
-          // Authoritative check with server-side secretWildJoker
-          const valResult = validateNaturalRummy3Cards(
+          // Authoritative Open-Pile Rummy validation.
+          // IMPORTANT: this path must NOT use the Hidden-Joker natural-Rummy validator.
+          // A card matching the secret Wild Joker rank is allowed in Open-Pile Rummy
+          // as long as the selected 3 cards are a continuous same-suit sequence.
+          const valResult = validateOpenPileRummy3Cards(
             [topDiscard.id, ...candidateIds],
-            [topDiscard, ...currentPlayer.cards],
-            room.secretWildJoker
+            [topDiscard, ...currentPlayer.cards]
           );
 
           if (!valResult.valid || !valResult.cards) {
@@ -733,7 +744,7 @@ export class RoomManager {
 
         this.addSystemMessage(
           room,
-          `🃏 ${currentPlayer.name} picked ${drawnCard.rank}${suitSymbols[drawnCard.suit] || drawnCard.suit} from the open pile to establish a valid natural Rummy [${rummyText}]! The Wild Joker remains hidden.`
+          `🃏 ${currentPlayer.name} picked ${drawnCard.rank}${suitSymbols[drawnCard.suit] || drawnCard.suit} from the open pile to establish a valid Rummy [${rummyText}]! The Wild Joker remains hidden.`
         );
 
         const openRevealPayload: RummyRevealEvent = {
@@ -1028,6 +1039,29 @@ export class RoomManager {
           }
         }
 
+        // Record this round exactly once.
+        // Store only points earned in this round, never cumulative totals.
+        if (!room.roundHistory) {
+          room.roundHistory = [];
+        }
+
+        const alreadyRecorded = room.roundHistory.some(
+          (record) => record.roundNumber === roundResult.roundNumber
+        );
+
+        if (!alreadyRecorded) {
+          const roundScores: Record<string, number> = {};
+
+          for (const summary of roundResult.playerScores) {
+            roundScores[summary.playerId] = summary.roundPoints;
+          }
+
+          room.roundHistory.push({
+            roundNumber: roundResult.roundNumber,
+            scores: roundScores,
+          });
+        }
+
         room.roundResult = roundResult;
         room.phase = roundResult.finalWinnerId ? 'MATCH_OVER' : 'ROUND_END';
 
@@ -1163,6 +1197,16 @@ export class RoomManager {
   }
 
   private finalizeRoundScoring(room: ServerRoom, winnerId: string, closingCard?: Card) {
+    // A round may reach finalization through more than one server lifecycle path
+    // (for example, final-review completion and Start Next Round).
+    // Once roundResult exists for this round, scoring has already been committed.
+    // Never calculate or apply the same round's score twice.
+    if (room.roundResult && room.roundResult.roundNumber === room.roundNumber) {
+      console.warn(
+        `[Scoring] Round ${room.roundNumber} has already been finalized. Skipping duplicate scoring.`
+      );
+      return;
+    }
     const submissions: Record<string, PlayerSubmissionData> = {};
     if (room.finalHandSubmissions) {
       for (const [pId, sub] of room.finalHandSubmissions.entries()) {
@@ -1202,6 +1246,29 @@ export class RoomManager {
         player.totalPoints = summary.totalPoints;
         player.status = summary.status;
       }
+    }
+
+    // Store exactly one authoritative round-history record.
+    // These are points earned THIS ROUND, not cumulative totals.
+    if (!room.roundHistory) {
+      room.roundHistory = [];
+    }
+
+    const alreadyRecorded = room.roundHistory.some(
+      (record) => record.roundNumber === roundResult.roundNumber
+    );
+
+    if (!alreadyRecorded) {
+      const roundScores: Record<string, number> = {};
+
+      for (const summary of roundResult.playerScores) {
+        roundScores[summary.playerId] = summary.roundPoints;
+      }
+
+      room.roundHistory.push({
+        roundNumber: roundResult.roundNumber,
+        scores: roundScores,
+      });
     }
 
     room.roundResult = roundResult;
@@ -1451,15 +1518,23 @@ export class RoomManager {
         };
       }
 
-      // Authoritative check on actual server cards (COMPLETELY ignoring frontend groups)
-      const validation = validateNaturalRummy3Cards(cardIds, player.cards, room.secretWildJoker);
-      if (!validation.valid || !validation.cards) {
-        console.warn(`[revealHiddenJoker] Rejected by validateNaturalRummy3Cards: ${validation.error}`);
-        return {
-          success: false,
-          error: validation.error || 'The selected cards do not form a valid natural Rummy.',
-        };
-      }
+// Authoritative check on actual server cards (COMPLETELY ignoring frontend groups)
+const validation = validateNaturalRummy3Cards(
+  cardIds,
+  player.cards,
+  room.secretWildJoker
+);
+
+if (!validation.valid || !validation.cards) {
+  console.warn(
+    `[revealHiddenJoker] Rejected by validateNaturalRummy3Cards: ${validation.error}`
+  );
+
+  return {
+    success: false,
+    error: 'The selected cards do not form a valid natural Rummy.',
+  };
+}
 
       const valid3Cards = validation.cards;
 
@@ -1774,6 +1849,7 @@ export class RoomManager {
       submittedPlayerIds: room.submittedPlayerIds || [],
       awaitingFinalReview: room.awaitingFinalReview || false,
       finalReviewState: room.finalReviewState || null,
+      roundHistory: room.roundHistory || [],
     };
   }
 
