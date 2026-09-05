@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { Card } from '../game/types';
+import { updatePlayerGroupsViaSocket } from '../socket';
 import { CardView } from './CardView';
 import { classifyCombination } from '../game/combinationValidator';
 import { RANK_VALUE_MAP } from '../game/rules';
@@ -23,6 +24,8 @@ import {
 interface HandViewProps {
   cards: Card[];
   wildJokerCard: Card | null;
+  roomCode: string;
+  playerId: string;
   isMyTurn: boolean;
   turnPhase: 'DRAW' | 'DISCARD';
   roundNumber?: number;
@@ -38,6 +41,8 @@ interface HandViewProps {
 export const HandView: React.FC<HandViewProps> = ({
   cards,
   wildJokerCard,
+  roomCode,
+  playerId,
   isMyTurn,
   turnPhase,
   roundNumber = 1,
@@ -53,6 +58,12 @@ export const HandView: React.FC<HandViewProps> = ({
   const [selectedCardIds, setSelectedCardIds] = useState<Set<string>>(new Set());
   // Groups of card IDs
   const [cardGroups, setCardGroups] = useState<string[][]>([]);
+    // Keep the player's current grouping synchronized with the server.
+  useEffect(() => {
+    if (cardGroups.length > 0 && cards.length > 0) {
+      updatePlayerGroupsViaSocket(roomCode, playerId, cardGroups);
+    }
+  }, [cardGroups, roomCode, playerId, cards.length]);
   // User prompt / hint message for actions like Show Joker
   const [hintMessage, setHintMessage] = useState<string | null>(null);
   // Modal for selecting exactly 3 cards for natural Rummy reveal

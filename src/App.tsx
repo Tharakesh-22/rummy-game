@@ -297,6 +297,8 @@ export default function App() {
             <HandView
               cards={myPlayer.cards}
               wildJokerCard={roomState.wildJokerCard}
+              roomCode={roomState.roomCode}
+              playerId={myPlayerId}
               isMyTurn={isMyTurn}
               turnPhase={roomState.turnPhase}
               roundNumber={roomState.roundNumber}
@@ -355,6 +357,7 @@ export default function App() {
             finalReviewState={roomState.finalReviewState}
             wildJokerCard={roomState.wildJokerCard}
             myCards={myPlayer.cards}
+            myGroups={myPlayer.groups}
           />
         )}
 

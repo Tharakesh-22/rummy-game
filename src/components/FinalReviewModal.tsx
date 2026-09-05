@@ -26,6 +26,7 @@ interface FinalReviewModalProps {
   finalReviewState: FinalReviewState;
   wildJokerCard: Card | null;
   myCards: Card[];
+  myGroups?: Card[][];
 }
 
 export const FinalReviewModal: React.FC<FinalReviewModalProps> = ({
@@ -34,6 +35,7 @@ export const FinalReviewModal: React.FC<FinalReviewModalProps> = ({
   finalReviewState,
   wildJokerCard,
   myCards,
+  myGroups,
 }) => {
   const isMyTurnToReview = finalReviewState.currentReviewPlayerId === myPlayerId;
   const currentPlayerDecision = finalReviewState.playerDecisions[myPlayerId];
@@ -46,31 +48,33 @@ export const FinalReviewModal: React.FC<FinalReviewModalProps> = ({
   // Grouping state: array of array of card IDs
   const [groups, setGroups] = useState<string[][]>([]);
 
-  // Initialize groups when entering grouping mode
+  // Initialize final-review groups from the player's exact saved grouping.
+  // Do NOT automatically re-arrange the hand when final review opens.
   useEffect(() => {
-    if (isGroupingHand && groups.length === 0 && myCards.length > 0) {
-      // Auto-arrange or group by suit initially
-      const evalRes = evaluate13CardHand(myCards, wildJokerCard);
-      if (evalRes.combinations.length > 0) {
-        const formedGroups: string[][] = evalRes.combinations.map((c) =>
-          c.cards.map((card) => card.id)
-        );
-        if (evalRes.ungroupedCards.length > 0) {
-          formedGroups.push(evalRes.ungroupedCards.map((card) => card.id));
-        }
-        setGroups(formedGroups);
-      } else {
-        // Fallback: chunk cards into 4 cards, 3 cards, 3 cards, 3 cards
-        const allIds = myCards.map((c) => c.id);
-        setGroups([
-          allIds.slice(0, 4),
-          allIds.slice(4, 7),
-          allIds.slice(7, 10),
-          allIds.slice(10, 13),
-        ]);
+    if (!isGroupingHand || groups.length > 0 || myCards.length === 0) {
+      return;
+    }
+
+    if (myGroups && myGroups.length > 0) {
+      const validCardIds = new Set(myCards.map((card) => card.id));
+
+      const savedGroups = myGroups
+        .map((group) =>
+          group
+            .map((card) => card.id)
+            .filter((id) => validCardIds.has(id))
+        )
+        .filter((group) => group.length > 0);
+
+      if (savedGroups.length > 0) {
+        setGroups(savedGroups);
+        return;
       }
     }
-  }, [isGroupingHand, myCards, wildJokerCard]);
+
+    // Only use a fallback if no saved grouping exists.
+    setGroups([myCards.map((card) => card.id)]);
+  }, [isGroupingHand, myCards, myGroups, groups.length]);
 
   // Fast map lookup
   const cardMap = new Map<string, Card>();

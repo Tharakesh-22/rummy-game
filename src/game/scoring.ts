@@ -120,21 +120,32 @@ export function calculateRoundScoring(
         evalResult = validateSubmittedHand(player.cards, [], wildJokerCard);
       }
 
-      const roundPoints = evalResult.calculatedPoints;
-      const newTotal = player.totalPoints + roundPoints;
+// Special scoring rule:
+// A non-winning player who has all 13 cards perfectly grouped into
+// valid Rummy/Seconds combinations receives exactly 2 points.
+// This applies only when both requirements are satisfied and
+// there are zero ungrouped cards.
+const roundPoints =
+  evalResult.hasRummy &&
+  evalResult.hasSeconds &&
+  evalResult.ungroupedCards.length === 0
+    ? 2
+    : evalResult.calculatedPoints;
+
+const newTotal = player.totalPoints + roundPoints;
       const isEliminated = newTotal > maxPointLimit;
 
       if (isEliminated) {
         newlyEliminatedIds.push(player.id);
       }
 
-      const statusReason = submission?.couldNotGroup
-        ? 'Could not group — 80 points'
-        : (!evalResult.hasRummy || !evalResult.hasSeconds)
-        ? 'Invalid grouping — 80 points'
-        : roundPoints === 0
-        ? 'All 13 cards validly grouped (0 pts)'
-        : `Valid grouping (${roundPoints} pts)`;
+const statusReason = submission?.couldNotGroup
+  ? 'Could not group — 80 points'
+  : (!evalResult.hasRummy || !evalResult.hasSeconds)
+  ? 'Invalid grouping — 80 points'
+  : evalResult.ungroupedCards.length === 0
+  ? 'All 13 cards validly grouped (2 pts)'
+  : `Valid grouping (${roundPoints} pts)`;
 
       playerScores.push({
         playerId: player.id,
