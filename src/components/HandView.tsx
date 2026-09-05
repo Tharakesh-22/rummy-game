@@ -137,7 +137,7 @@ export const HandView: React.FC<HandViewProps> = ({
   const handleShowWildJokerClick = () => {
     if (!isMyTurn) {
       setHintMessage(
-        'You can only show your Rummy and reveal the Wild Joker during your turn before drawing.'
+        'You can only view/reveal the Wild Joker during your turn before drawing.'
       );
       setTimeout(() => setHintMessage(null), 5000);
       return;
@@ -145,9 +145,18 @@ export const HandView: React.FC<HandViewProps> = ({
 
     if (turnPhase === 'DISCARD') {
       setHintMessage(
-        'You have already drawn a card this turn. You can only reveal the Wild Joker before drawing. Please wait for your next turn.'
+        'You have already drawn a card this turn. You can only view/reveal the Wild Joker before drawing. Please wait for your next turn.'
       );
       setTimeout(() => setHintMessage(null), 5000);
+      return;
+    }
+
+    if (hasRevealedRummy) {
+      // Natural Rummy was already established (e.g. via open pile draw on a previous turn).
+      // Reveal the secret Wild Joker to this player immediately!
+      if (onRevealHiddenJoker) {
+        onRevealHiddenJoker([]);
+      }
       return;
     }
 
@@ -352,7 +361,7 @@ export const HandView: React.FC<HandViewProps> = ({
             </button>
           )}
 
-          {/* Hidden Joker: Show Wild Joker Action Button */}
+          {/* Hidden Joker: Show/View Wild Joker Action Button */}
           {hiddenJokerMode && isWildJokerHidden && (
             <button
               id="btn-show-wild-joker"
@@ -360,27 +369,29 @@ export const HandView: React.FC<HandViewProps> = ({
               className={`min-h-[36px] sm:min-h-[32px] px-3 py-1 text-xs font-bold rounded-xl transition flex items-center gap-1.5 cursor-pointer shadow-md select-none ${
                 isMyTurn && turnPhase === 'DISCARD'
                   ? 'bg-[#181D1A] text-[#63756C] border border-[#232F28] cursor-not-allowed opacity-75'
-                  : naturalRummy
+                  : naturalRummy || hasRevealedRummy
                   ? 'bg-gradient-to-r from-[#D4AF37] to-[#B89628] hover:from-[#E5C158] hover:to-[#D4AF37] text-[#0A0F0D] ring-2 ring-[#D4AF37] shadow-lg shadow-[#D4AF37]/30 animate-pulse font-black'
                   : 'bg-[#141C18] hover:bg-[#1A2620] text-[#9CB5A8] border border-[#253A2F]'
               }`}
               title={
                 isMyTurn && turnPhase === 'DISCARD'
                   ? 'Already drawn this turn. Reveal is only allowed before drawing (wait for next turn).'
+                  : hasRevealedRummy
+                  ? 'Your Rummy is established! Tap to view the secret Wild Joker.'
                   : naturalRummy
-                  ? 'Valid natural Rummy detected! Tap to reveal the Wild Joker to all players.'
+                  ? 'Valid natural Rummy detected! Tap to select 3 cards and view the Wild Joker.'
                   : 'Requires a natural pure sequence (3+ cards of same suit, no Joker)'
               }
             >
-              {naturalRummy && (!isMyTurn || turnPhase !== 'DISCARD') ? (
+              {(naturalRummy || hasRevealedRummy) && (!isMyTurn || turnPhase !== 'DISCARD') ? (
                 <Sparkles className="w-3.5 h-3.5 text-[#0A0F0D]" />
               ) : (
                 <Eye className="w-3.5 h-3.5 text-[#D4AF37]" />
               )}
-              <span>SHOW WILD JOKER</span>
-              {naturalRummy && (!isMyTurn || turnPhase !== 'DISCARD') && (
+              <span>{hasRevealedRummy ? 'VIEW WILD JOKER' : 'SHOW WILD JOKER'}</span>
+              {(naturalRummy || hasRevealedRummy) && (!isMyTurn || turnPhase !== 'DISCARD') && (
                 <span className="text-[9px] px-1.5 py-0.2 bg-[#0A0F0D] text-[#D4AF37] font-black rounded-full uppercase">
-                  Rummy Ready
+                  {hasRevealedRummy ? 'Eligible' : 'Rummy Ready'}
                 </span>
               )}
               {isMyTurn && turnPhase === 'DISCARD' && (

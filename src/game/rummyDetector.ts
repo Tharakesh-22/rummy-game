@@ -201,6 +201,72 @@ export function findAllNaturalRummys(
 }
 
 /**
+ * Finds the first valid 3-card natural Rummy containing newCard and exactly 2 cards from hand.
+ */
+export function find3CardNaturalRummyWithCard(
+  hand: Card[],
+  newCard: Card | null | undefined,
+  wildJokerCard?: Card | null
+): Card[] | null {
+  const all3 = findAll3CardNaturalRummysWithCard(hand, newCard, wildJokerCard);
+  return all3.length > 0 ? all3[0] : null;
+}
+
+/**
+ * Finds all distinct 3-card natural Rummy combinations containing newCard and 2 cards from hand.
+ * Returns each 3-card combination sorted by rank.
+ */
+export function findAll3CardNaturalRummysWithCard(
+  hand: Card[],
+  newCard: Card | null | undefined,
+  wildJokerCard?: Card | null
+): Card[][] {
+  if (!newCard) return [];
+  if (newCard.isPrintedJoker || newCard.suit === 'JOKER' || newCard.rank === 'JOKER') {
+    return [];
+  }
+  if (isCardWildJoker(newCard, wildJokerCard)) {
+    return [];
+  }
+
+  const eligibleHand = hand.filter(
+    (c) =>
+      c.suit === newCard.suit &&
+      !c.isPrintedJoker &&
+      c.rank !== 'JOKER' &&
+      !isCardWildJoker(c, wildJokerCard)
+  );
+
+  const results: Card[][] = [];
+  const seenKey = new Set<string>();
+
+  for (let i = 0; i < eligibleHand.length; i++) {
+    for (let j = i + 1; j < eligibleHand.length; j++) {
+      const c1 = eligibleHand[i];
+      const c2 = eligibleHand[j];
+      const check = validateNaturalRummy3Cards(
+        [newCard.id, c1.id, c2.id],
+        [newCard, ...hand],
+        wildJokerCard
+      );
+      if (check.valid && check.cards) {
+        // Sort cards deterministically to avoid duplicate combos with different orderings
+        const sorted = [...check.cards].sort(
+          (a, b) => (RANK_VALUE_MAP[a.rank] ?? 0) - (RANK_VALUE_MAP[b.rank] ?? 0)
+        );
+        const key = sorted.map((c) => c.id).sort().join(',');
+        if (!seenKey.has(key)) {
+          seenKey.add(key);
+          results.push(sorted);
+        }
+      }
+    }
+  }
+
+  return results;
+}
+
+/**
  * Server-Authoritative 3-Card Natural Rummy Validator
  *
  * Validates that:
@@ -294,5 +360,167 @@ export function validateNaturalRummy3Cards(
     valid: true,
     cards: selectedCards,
   };
+}
+
+/**
+ * Server-Authoritative 3-Card Open-Pile Rummy Validator
+ *
+ * Used specifically for the Open-Pile "SHOW RUMMY" / drawing flow:
+ * 1. Exactly 3 card IDs are provided.
+ * 2. No duplicates.
+ * 3. All 3 cards exist in the combined hand + open pile card pool.
+ * 4. Printed Jokers cannot be used (they have no natural suit).
+ * 5. All 3 cards must have the same suit.
+ * 6. Consecutive ranks:
+ *    - A-2-3 is valid (low Ace)
+ *    - Q-K-A is valid (high Ace)
+ *    - K-A-2 is INVALID
+ * 7. CRITICAL: Does NOT reject cards if one happens to match the Wild Joker rank!
+ *    The secret Wild Joker is never leaked and does NOT disqualify an Open-Pile Rummy.
+ */
+export function validateOpenPileRummy3Cards(
+  cardIds: string[],
+  cardsPool: Card[]
+): { valid: boolean; error?: string; cards?: Card[] } {
+  if (!Array.isArray(cardIds) || cardIds.length !== 3) {
+    return {
+      valid: false,
+      error: 'You must select exactly 3 cards that form a valid Rummy with the open card.',
+    };
+  }
+
+  const uniqueIds = new Set(cardIds);
+  if (uniqueIds.size !== 3) {
+    return {
+      valid: false,
+      error: 'Duplicate cards selected.',
+    };
+  }
+
+  const selectedCards: Card[] = [];
+  for (const id of cardIds) {
+    const card = cardsPool.find((c) => c.id === id);
+    if (!card) {
+      return {
+        valid: false,
+        error: 'One or more selected cards do not exist in your hand or the open pile.',
+      };
+    }
+    selectedCards.push(card);
+  }
+
+  // Printed Jokers have no natural suit and cannot establish a suit-based Rummy sequence
+  for (const card of selectedCards) {
+    if (card.isPrintedJoker || card.suit === 'JOKER' || card.rank === 'JOKER') {
+      return {
+        valid: false,
+        error: 'Printed Jokers cannot be part of an Open-Pile Rummy sequence.',
+      };
+    }
+    // NOTE: Wild Joker rank is NOT rejected here!
+  }
+
+  const targetSuit = selectedCards[0].suit;
+  if (selectedCards[1].suit !== targetSuit || selectedCards[2].suit !== targetSuit) {
+    return {
+      valid: false,
+      error: 'All 3 cards must be of the same suit.',
+    };
+  }
+
+  // Check consecutive ranks (Ace low: 1-2-3 or Ace high: 12-13-14, K-A-2 invalid)
+  const lowRanks = selectedCards.map((c) => RANK_VALUE_MAP[c.rank]).sort((a, b) => a - b);
+  const isConsecutive = (ranks: number[]) =>
+    ranks[1] === ranks[0] + 1 && ranks[2] === ranks[1] + 1;
+
+  let validConsecutive = isConsecutive(lowRanks);
+
+  if (!validConsecutive && selectedCards.some((c) => c.rank === 'A')) {
+    const highRanks = selectedCards
+      .map((c) => (c.rank === 'A' ? 14 : RANK_VALUE_MAP[c.rank]))
+      .sort((a, b) => a - b);
+    validConsecutive = isConsecutive(highRanks);
+  }
+
+  if (!validConsecutive) {
+    return {
+      valid: false,
+      error: 'The selected cards do not form a consecutive sequence (e.g. 2-3-4, A-2-3, or Q-K-A). Wraparound sequences like K-A-2 are not allowed.',
+    };
+  }
+
+  return {
+    valid: true,
+    cards: selectedCards,
+  };
+}
+
+/**
+ * Finds all distinct 3-card Open-Pile Rummy combinations formed by newCard and 2 cards from hand.
+ * Does NOT filter out or disqualify Wild Joker cards (only printed jokers are excluded).
+ */
+export function findAll3CardOpenPileRummysWithCard(
+  hand: Card[],
+  newCard: Card | null | undefined
+): Card[][] {
+  if (!newCard) return [];
+  if (newCard.isPrintedJoker || newCard.suit === 'JOKER' || newCard.rank === 'JOKER') {
+    return [];
+  }
+
+  // Eligible hand cards: same suit as newCard, not printed jokers
+  const eligibleHand = hand.filter(
+    (c) =>
+      c.suit === newCard.suit &&
+      !c.isPrintedJoker &&
+      c.rank !== 'JOKER'
+  );
+
+  const results: Card[][] = [];
+  const seenKey = new Set<string>();
+
+  for (let i = 0; i < eligibleHand.length; i++) {
+    for (let j = i + 1; j < eligibleHand.length; j++) {
+      const c1 = eligibleHand[i];
+      const c2 = eligibleHand[j];
+      const check = validateOpenPileRummy3Cards(
+        [newCard.id, c1.id, c2.id],
+        [newCard, ...hand]
+      );
+      if (check.valid && check.cards) {
+        const sorted = [...check.cards].sort(
+          (a, b) => (RANK_VALUE_MAP[a.rank] ?? 0) - (RANK_VALUE_MAP[b.rank] ?? 0)
+        );
+        const key = sorted.map((c) => c.id).sort().join(',');
+        if (!seenKey.has(key)) {
+          seenKey.add(key);
+          results.push(sorted);
+        }
+      }
+    }
+  }
+
+  return results;
+}
+
+/**
+ * Finds the first 3-card Open-Pile Rummy combination formed by newCard and 2 cards from hand.
+ */
+export function find3CardOpenPileRummyWithCard(
+  hand: Card[],
+  newCard: Card | null | undefined
+): Card[] | null {
+  const all = findAll3CardOpenPileRummysWithCard(hand, newCard);
+  return all.length > 0 ? all[0] : null;
+}
+
+/**
+ * Checks if newCard can complete a same-suit 3-card sequence with 2 cards from hand.
+ */
+export function findOpenPileRummyWithCard(
+  hand: Card[],
+  newCard: Card | null | undefined
+): Card[] | null {
+  return find3CardOpenPileRummyWithCard(hand, newCard);
 }
 

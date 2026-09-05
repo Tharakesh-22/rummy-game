@@ -146,43 +146,12 @@ export function isValidSameSuitSequence(cards: Card[], wildJokerCard?: Card | nu
 /**
  * Checks if a group of cards is a valid RUMMY combination for hand validation and scoring.
  * Under Indian Rummy rules:
- * 1. A pure natural sequence (no Jokers) is RUMMY.
- * 2. Joker-Rummy Rule: A continuous same-suit sequence containing a Wild Joker
- *    appearing in its natural continuous sequence (all cards same suit, no printed jokers)
- *    is valid as RUMMY for declaration and final scoring.
- * 3. Sequences containing printed Jokers or cross-suit Wild Jokers are SECONDS, not RUMMY.
+ * A continuous same-suit sequence — whether pure (no jokers) or completed by a Joker/Wild Joker
+ * (e.g. 8♠ + WILD JOKER + 10♠, or 4♥ + 5♥ + WILD JOKER + 7♥) — is accepted as a valid RUMMY.
  */
 export function isRummy(cards: Card[], wildJokerCard?: Card | null): boolean {
   if (cards.length < 3) return false;
-
-  // 1. Pure natural sequence (no jokers of any kind)
-  if (isNaturalRummy(cards, wildJokerCard)) {
-    return true;
-  }
-
-  // 2. Joker-Rummy Rule: Must NOT contain printed jokers
-  for (const c of cards) {
-    if (c.isPrintedJoker || c.suit === 'JOKER' || c.rank === 'JOKER') {
-      return false;
-    }
-  }
-
-  // All cards must have the exact same suit
-  const targetSuit = cards[0].suit;
-  for (const c of cards) {
-    if (c.suit !== targetSuit) {
-      return false;
-    }
-  }
-
-  // All cards must have unique ranks
-  const rankSet = new Set(cards.map((c) => c.rank));
-  if (rankSet.size !== cards.length) {
-    return false;
-  }
-
-  // Continuous same-suit sequence
-  return isValidConsecutiveSequence(cards);
+  return isValidSameSuitSequence(cards, wildJokerCard);
 }
 
 /**

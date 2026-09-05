@@ -233,4 +233,10 @@ export interface GameRoomState {
   submittedPlayerIds?: string[];
   awaitingFinalReview?: boolean;
   finalReviewState?: FinalReviewState | null;
+  roundHistory?: RoundScoreRecord[];
+}
+
+export interface RoundScoreRecord {
+  roundNumber: number;
+  scores: Record<string, number>; // playerId -> points earned in this round
 }

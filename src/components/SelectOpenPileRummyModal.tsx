@@ -1,8 +1,9 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { Card } from '../game/types';
 import { CardView } from './CardView';
-import { validateNaturalRummy3Cards } from '../game/rummyDetector';
-import { CheckCircle2, AlertCircle, Sparkles, X, ChevronRight, Layers } from 'lucide-react';
+import { validateNaturalRummy3Cards, findAll3CardNaturalRummysWithCard } from '../game/rummyDetector';
+import { RANK_VALUE_MAP } from '../game/rules';
+import { CheckCircle2, AlertCircle, Sparkles, X, ChevronRight, Layers, Check } from 'lucide-react';
 
 interface SelectOpenPileRummyModalProps {
   isOpen: boolean;
@@ -28,10 +29,23 @@ export const SelectOpenPileRummyModal: React.FC<SelectOpenPileRummyModalProps> =
   const [selectedHandCardIds, setSelectedHandCardIds] = useState<Set<string>>(new Set());
   const [localError, setLocalError] = useState<string | null>(null);
 
-  // Reset state when modal opens or discard card changes
+  // Discover all distinct 3-card natural Rummy combinations formed by topDiscardCard + 2 hand cards
+  const availableRummyOptions = useMemo(() => {
+    if (!topDiscardCard) return [];
+    return findAll3CardNaturalRummysWithCard(myCards, topDiscardCard, wildJokerCard);
+  }, [topDiscardCard, myCards, wildJokerCard]);
+
+  // Reset or pre-select when modal opens or top discard card changes
   useEffect(() => {
-    if (isOpen) {
-      setSelectedHandCardIds(new Set());
+    if (isOpen && topDiscardCard) {
+      if (availableRummyOptions.length === 1) {
+        // If there's exactly 1 valid combo, pre-select it
+        const optionCards = availableRummyOptions[0];
+        const handIds = optionCards.filter((c) => c.id !== topDiscardCard.id).map((c) => c.id);
+        setSelectedHandCardIds(new Set(handIds));
+      } else {
+        setSelectedHandCardIds(new Set());
+      }
       setLocalError(null);
     }
   }, [isOpen, topDiscardCard?.id]);
@@ -42,6 +56,16 @@ export const SelectOpenPileRummyModal: React.FC<SelectOpenPileRummyModalProps> =
       setLocalError(serverError);
     }
   }, [serverError]);
+
+  // Sort hand cards neatly by suit then rank for intuitive scanning
+  const sortedHandCards = useMemo(() => {
+    const suitOrder: Record<string, number> = { S: 0, H: 1, D: 2, C: 3, JOKER: 4 };
+    return [...myCards].sort((a, b) => {
+      const suitDiff = (suitOrder[a.suit] ?? 9) - (suitOrder[b.suit] ?? 9);
+      if (suitDiff !== 0) return suitDiff;
+      return (RANK_VALUE_MAP[a.rank] ?? 0) - (RANK_VALUE_MAP[b.rank] ?? 0);
+    });
+  }, [myCards]);
 
   if (!isOpen || !topDiscardCard) return null;
 
@@ -62,6 +86,13 @@ export const SelectOpenPileRummyModal: React.FC<SelectOpenPileRummyModalProps> =
       }
       return next;
     });
+  };
+
+  const handleSelectOption = (option: Card[]) => {
+    if (isSubmitting) return;
+    setLocalError(null);
+    const handIds = option.filter((c) => c.id !== topDiscardCard.id).map((c) => c.id);
+    setSelectedHandCardIds(new Set(handIds));
   };
 
   // Combine top discard card + 2 hand cards for validation
@@ -233,14 +264,57 @@ export const SelectOpenPileRummyModal: React.FC<SelectOpenPileRummyModalProps> =
             </div>
           )}
 
+          {/* Quick Option Selection if multiple valid combinations exist */}
+          {availableRummyOptions.length > 1 && (
+            <div className="p-3 bg-[#0F1A14] border border-[#233B2E] rounded-2xl">
+              <div className="text-[11px] font-bold text-[#8FA399] uppercase tracking-wider mb-2 flex items-center justify-between">
+                <span>Multiple Rummy options detected with this card:</span>
+                <span className="text-[10px] text-[#52B788] font-medium">Click to select sequence</span>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {availableRummyOptions.map((opt, idx) => {
+                  const optHandIds = opt.filter((c) => c.id !== topDiscardCard.id).map((c) => c.id);
+                  const isThisOptionSelected =
+                    optHandIds.length === 2 &&
+                    selectedHandCardIds.has(optHandIds[0]) &&
+                    selectedHandCardIds.has(optHandIds[1]);
+
+                  const label = opt.map((c) => `${c.rank}${suitSymbols[c.suit] || c.suit}`).join(' ');
+
+                  return (
+                    <button
+                      key={`opt-${idx}`}
+                      type="button"
+                      onClick={() => handleSelectOption(opt)}
+                      className={`px-3 py-1.5 rounded-xl text-xs font-bold transition flex items-center gap-2 cursor-pointer border ${
+                        isThisOptionSelected
+                          ? 'bg-[#52B788] text-[#0A0F0D] border-[#52B788] shadow-md shadow-[#52B788]/20 font-black'
+                          : 'bg-[#14231B] text-[#D8E4DE] hover:bg-[#1C3227] border-[#2A4837]'
+                      }`}
+                    >
+                      {isThisOptionSelected && <Check className="w-3.5 h-3.5" />}
+                      <span>{label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           {/* Selectable Hand Cards */}
           <div>
-            <div className="text-xs font-bold text-[#8FA399] uppercase tracking-wider mb-2">
-              Select 2 matching cards from your hand:
+            <div className="text-xs font-bold text-[#8FA399] uppercase tracking-wider mb-2 flex items-center justify-between">
+              <span>Select 2 matching cards from your hand:</span>
+              <span className="text-[11px] text-[#8FA399]">
+                {selectedHandCardIds.size} of 2 selected
+              </span>
             </div>
-            <div className="grid grid-cols-4 sm:grid-cols-7 gap-2 p-2 bg-[#080D0A] border border-[#1C2822] rounded-2xl max-h-[180px] overflow-y-auto scrollbar-thin">
-              {myCards.map((card) => {
+            <div className="grid grid-cols-4 sm:grid-cols-7 gap-2 p-2 bg-[#080D0A] border border-[#1C2822] rounded-2xl max-h-[190px] overflow-y-auto scrollbar-thin">
+              {sortedHandCards.map((card) => {
                 const isSelected = selectedHandCardIds.has(card.id);
+                // Check if this card belongs to any valid 3-card combination with topDiscardCard
+                const isSuggested = availableRummyOptions.some((opt) => opt.some((c) => c.id === card.id));
+
                 return (
                   <div
                     key={card.id}
@@ -248,7 +322,9 @@ export const SelectOpenPileRummyModal: React.FC<SelectOpenPileRummyModalProps> =
                     className={`relative cursor-pointer transition-all duration-150 rounded-xl overflow-hidden flex flex-col items-center justify-center p-1 ${
                       isSelected
                         ? 'ring-2 ring-[#52B788] bg-[#14231B] -translate-y-1'
-                        : 'hover:bg-[#121B16] hover:-translate-y-0.5 opacity-90 hover:opacity-100'
+                        : isSuggested
+                        ? 'border border-[#2A4837] bg-[#0E1712] hover:bg-[#14231B] hover:-translate-y-0.5'
+                        : 'hover:bg-[#121B16] hover:-translate-y-0.5 opacity-80 hover:opacity-100'
                     }`}
                   >
                     <div className="scale-80 origin-center pointer-events-none">
@@ -258,6 +334,9 @@ export const SelectOpenPileRummyModal: React.FC<SelectOpenPileRummyModalProps> =
                       <div className="absolute top-1 right-1 w-4 h-4 rounded-full bg-[#52B788] text-[#0A0F0D] flex items-center justify-center text-[10px] font-black">
                         ✓
                       </div>
+                    )}
+                    {!isSelected && isSuggested && (
+                      <div className="absolute top-1 right-1 w-2 h-2 rounded-full bg-[#52B788]" title="Matches open discard card" />
                     )}
                   </div>
                 );

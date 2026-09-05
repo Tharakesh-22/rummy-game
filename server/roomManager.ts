@@ -23,7 +23,7 @@ import {
 } from '../src/game/scoring';
 import { validateSubmittedHand, SubmittedGroupInput } from '../src/game/submittedHandValidator';
 import { getCardPointValue, isCardWildJoker, isPrintedJoker, getEffectiveWildJokerRank, SUIT_SYMBOLS } from '../src/game/rules';
-import { findNaturalRummy, findNaturalRummyWithCard, validateNaturalRummy3Cards } from '../src/game/rummyDetector';
+import { findNaturalRummy, findNaturalRummyWithCard, find3CardNaturalRummyWithCard, validateNaturalRummy3Cards } from '../src/game/rummyDetector';
 import { runTurnOrderMiniGame, calculateRotatedTurnOrder } from '../src/game/turnOrder';
 
 interface ServerRoom {
@@ -328,39 +328,41 @@ export class RoomManager {
     }
 
     // 1. If round was still awaiting final review when host starts next round, finalize all remaining pending players now
-    if (room.awaitingFinalReview && room.finalReviewState) {
-      const remainingPending = room.finalReviewState.pendingPlayerIds.filter(
-        (id) => !room.finalReviewState!.completedPlayerIds.includes(id)
-      );
-      for (const pId of remainingPending) {
-        const player = room.players.find((p) => p.id === pId);
-        if (player) {
-          room.finalReviewState.playerDecisions[pId] = {
-            playerId: pId,
-            playerName: player.name,
-            canGroup: false,
-            submittedGroups: [],
-            ungroupedCards: [...player.cards],
-            combinations: [],
-            hasRummy: false,
-            hasSeconds: false,
-            calculatedPoints: 80,
-            reason: 'Could not group — 80 points',
-            status: 'DECLINED',
-          };
-          if (!room.finalHandSubmissions) room.finalHandSubmissions = new Map();
-          room.finalHandSubmissions.set(pId, {
-            groups: [],
-            ungroupedCardIds: player.cards.map((c) => c.id),
-            couldNotGroup: true,
-          });
+    if (room.awaitingFinalReview || room.finalReviewState) {
+      if (room.finalReviewState) {
+        const remainingPending = room.finalReviewState.pendingPlayerIds.filter(
+          (id) => !room.finalReviewState!.completedPlayerIds.includes(id)
+        );
+        for (const pId of remainingPending) {
+          const player = room.players.find((p) => p.id === pId);
+          if (player) {
+            room.finalReviewState.playerDecisions[pId] = {
+              playerId: pId,
+              playerName: player.name,
+              canGroup: false,
+              submittedGroups: [],
+              ungroupedCards: [...player.cards],
+              combinations: [],
+              hasRummy: false,
+              hasSeconds: false,
+              calculatedPoints: 80,
+              reason: 'Could not group — 80 points',
+              status: 'DECLINED',
+            };
+            if (!room.finalHandSubmissions) room.finalHandSubmissions = new Map();
+            room.finalHandSubmissions.set(pId, {
+              groups: [],
+              ungroupedCardIds: player.cards.map((c) => c.id),
+              couldNotGroup: true,
+            });
+          }
         }
+        room.finalReviewState.completedPlayerIds = [...room.finalReviewState.pendingPlayerIds];
+        room.finalReviewState.currentReviewPlayerId = null;
+        const declarerId = room.finalReviewState.declarerId;
+        const closingCard = room.finalReviewState.closingCard;
+        this.finalizeRoundScoring(room, declarerId, closingCard);
       }
-      room.finalReviewState.completedPlayerIds = [...room.finalReviewState.pendingPlayerIds];
-      room.finalReviewState.currentReviewPlayerId = null;
-      const declarerId = room.finalReviewState.declarerId;
-      const closingCard = room.finalReviewState.closingCard;
-      this.finalizeRoundScoring(room, declarerId, closingCard);
     }
 
     // 2. Check if match has already ended
@@ -369,7 +371,12 @@ export class RoomManager {
       return { success: false, error: `Match has ended. ${champ?.name || 'Player'} is the champion!` };
     }
 
-    // 3. Verify current game phase is ROUND_END
+    // 3. Ensure phase is synchronized: if roundResult exists, room phase is accurately marked as ROUND_END
+    if (room.roundResult) {
+      room.phase = 'ROUND_END';
+    }
+
+    // Verify current game phase is ROUND_END
     if (room.phase !== 'ROUND_END') {
       console.warn(`[NextRound] Invalid phase: ${room.phase}. Expected ROUND_END.`);
       return { success: false, error: 'Cannot start next round: current round is not finished.' };
@@ -567,7 +574,8 @@ export class RoomManager {
     if (topDiscard) {
       const completesRummy = findNaturalRummyWithCard(
         currentPlayer.cards,
-        topDiscard
+        topDiscard,
+        room.secretWildJoker
       );
       if (completesRummy) {
         return { allowed: true, completesRummy };
@@ -635,19 +643,28 @@ export class RoomManager {
             return { success: false, error: 'Discard pile is empty' };
           }
 
-          let candidateIds = handCardIds;
-          // For bot player, if no handCardIds provided, auto-detect natural rummy with topDiscard
+          let candidateIds: string[] | undefined = undefined;
+          if (handCardIds && Array.isArray(handCardIds)) {
+            // Filter out topDiscard in case client passed all 3 cards
+            candidateIds = handCardIds.filter((id) => id !== topDiscard.id);
+          }
+
+          // For bot player, if no handCardIds provided, auto-detect 3-card natural rummy with topDiscard
           if ((!candidateIds || candidateIds.length !== 2) && currentPlayer.isBot) {
-            const botRummy = findNaturalRummyWithCard(currentPlayer.cards, topDiscard, room.secretWildJoker);
-            if (botRummy) {
-              candidateIds = botRummy.filter((c) => c.id !== topDiscard.id).map((c) => c.id);
+            const botRummy3 = find3CardNaturalRummyWithCard(
+              currentPlayer.cards,
+              topDiscard,
+              room.secretWildJoker
+            );
+            if (botRummy3) {
+              candidateIds = botRummy3.filter((c) => c.id !== topDiscard.id).map((c) => c.id);
             }
           }
 
           if (!candidateIds || candidateIds.length !== 2) {
             return {
               success: false,
-              error: 'In Hidden Joker mode, you must select exactly 2 cards from your hand to form a natural Rummy with the open card.',
+              error: 'In Hidden Joker mode, you must select exactly 2 cards from your hand to form a 3-card natural Rummy with the open card.',
             };
           }
 
@@ -700,6 +717,10 @@ export class RoomManager {
         pState.rummyRevealed = true;
         pState.canDrawFromOpenPile = true;
         pState.wildJokerRevealedToPlayer = false;
+        pState.wildJokerVisibleToSelf = false;
+        pState.rummyCardIds = completedRummyViaOpenCard.map((c) => c.id);
+        pState.rummyCards = completedRummyViaOpenCard;
+        pState.openPileRummyUsedThisRound = true;
 
         // The Wild Joker remains HIDDEN!
         // room.hiddenJokerState.wildJokerPublic remains false
@@ -1370,10 +1391,10 @@ export class RoomManager {
 
     const pState = room.hiddenJokerState?.players[playerId];
 
-    // Check if player has already revealed and Wild Joker is already visible to them
-    if (pState?.wildJokerRevealedToPlayer || pState?.rummyRevealed) {
-      console.warn(`[revealHiddenJoker] Rejected: Player ${playerId} has already revealed natural Rummy.`);
-      return { success: false, error: 'You have already revealed your natural Rummy.' };
+    // Check if player has already revealed Wild Joker to themselves
+    if (pState?.wildJokerRevealedToPlayer || pState?.wildJokerVisibleToSelf) {
+      console.warn(`[revealHiddenJoker] Rejected: Wild Joker already revealed to player ${playerId}.`);
+      return { success: false, error: 'Wild Joker is already visible to you.' };
     }
 
     // Rule: Hidden Wild Joker / Rummy may ONLY be viewed/revealed on player's turn BEFORE drawing a card
@@ -1394,6 +1415,27 @@ export class RoomManager {
       return {
         success: false,
         error: 'You cannot reveal the Wild Joker after drawing a card. You must wait until your next turn before drawing.',
+      };
+    }
+
+    // If player already established natural Rummy on a previous turn (e.g. from open-pile draw),
+    // they are eligible to view the secret Wild Joker on their turn before drawing without re-selecting cards.
+    if (pState?.rummyRevealed) {
+      pState.wildJokerRevealedToPlayer = true;
+      pState.wildJokerVisibleToSelf = true;
+      pState.hasViewedHiddenJokerThisRound = true;
+
+      this.addSystemMessage(
+        room,
+        `👁️ ${player.name} viewed the secret Wild Joker on their turn. It remains hidden from other players.`
+      );
+
+      this.broadcastRoomState(room.roomCode);
+
+      return {
+        success: true,
+        rummyCards: pState.rummyCards || [],
+        alreadyDrawnThisTurn: false,
       };
     }
 
@@ -1665,11 +1707,19 @@ export class RoomManager {
     recipientPlayerId: string
   ): GameRoomState {
     const isRoundOver = room.phase === 'ROUND_END' || room.phase === 'MATCH_OVER';
+
+    // In Hidden Joker mode, the Wild Joker becomes globally public ONLY after a successful declaration.
+    // Invalid declarations, intermediate gameplay, and normal play keep the Wild Joker hidden from the room.
+    const isSuccessfulDeclarationEnd =
+      isRoundOver &&
+      room.roundResult != null &&
+      !room.roundResult.isInvalidDeclaration;
+
     const isGloballyPublic =
       room.settings.jokerMode === 'OPEN' ||
-      isRoundOver ||
+      room.hiddenJokerState?.wildJokerPublic === true ||
       room.awaitingFinalReview === true ||
-      room.hiddenJokerState?.wildJokerPublic === true;
+      isSuccessfulDeclarationEnd;
 
     const recipientStatus = room.hiddenJokerState?.players[recipientPlayerId];
     const isVisibleToRecipient =

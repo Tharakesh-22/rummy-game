@@ -1,5 +1,5 @@
 import { Card, CombinationGroup, CombinationType } from './types';
-import { isValidSameSuitSequence, isDuplicateSet, isNaturalRummy } from './combinationValidator';
+import { isValidSameSuitSequence, isDuplicateSet, isNaturalRummy, isRummy } from './combinationValidator';
 import { getCardPointValue } from './rules';
 
 export interface SubmittedGroupInput {
@@ -163,9 +163,11 @@ export function validateSubmittedHand(
     }
 
     if (isSeq) {
-      // Sequence: pure sequence (no jokers) can be RUMMY or SECONDS; impure sequence (with jokers) is SECONDS only
-      const isPureSeq = isNaturalRummy(grpCards, wildJokerCard);
-      if (isPureSeq) {
+      // Sequence: under final hand scoring rules, a continuous same-suit sequence (including
+      // pure sequences and continuous same-suit Joker-Rummy sequences) qualifies as RUMMY or SECONDS;
+      // sequences containing printed Jokers or cross-suit wild Jokers are SECONDS.
+      const isRummySeq = isRummy(grpCards, wildJokerCard);
+      if (isRummySeq) {
         const alreadyHasRummy = combinations.some((c) => c.type === 'RUMMY');
         const finalType: CombinationType = alreadyHasRummy ? 'SECONDS' : 'RUMMY';
         combinations.push({
