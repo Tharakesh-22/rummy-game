@@ -34,8 +34,12 @@ interface HandViewProps {
   hasRevealedRummy?: boolean;
   isOpeningPlayer?: boolean;
   onDiscard: (cardId: string) => void;
+  onDrop: () => void;
   onDeclare: (initialClosingCardId?: string | null) => void;
   onRevealHiddenJoker?: (cardIds: string[]) => void;
+  totalPoints: number;
+maxPointLimit: number;
+turnsTakenThisRound: number;
 }
 
 export const HandView: React.FC<HandViewProps> = ({
@@ -53,6 +57,10 @@ export const HandView: React.FC<HandViewProps> = ({
   onDiscard,
   onDeclare,
   onRevealHiddenJoker,
+  onDrop,
+  totalPoints,
+  maxPointLimit,
+  turnsTakenThisRound,
 }) => {
   // Set of selected card IDs (supports multi-selection for touch screens)
   const [selectedCardIds, setSelectedCardIds] = useState<Set<string>>(new Set());
@@ -293,7 +301,28 @@ export const HandView: React.FC<HandViewProps> = ({
     onDeclare(singleSelected);
   };
 
-  const selectedCount = selectedCardIds.size;
+const handleDropClick = () => {
+  if (
+    !isMyTurn ||
+    turnPhase !== 'DRAW' ||
+    totalPoints >= maxPointLimit
+  ) {
+    return;
+  }
+
+  const penalty =
+    turnsTakenThisRound === 0 ? 20 : 40;
+
+  const confirmed = window.confirm(
+    `Are you sure you want to drop this round?\n\nYou will receive ${penalty} points for this round and cannot play again until the next round.`
+  );
+
+  if (confirmed) {
+    onDrop();
+  }
+};
+
+const selectedCount = selectedCardIds.size;
   const singleSelectedId = selectedCount === 1 ? Array.from(selectedCardIds)[0] : null;
 
   return (
@@ -457,11 +486,27 @@ export const HandView: React.FC<HandViewProps> = ({
           )}
 
           {isMyTurn && turnPhase === 'DRAW' && (
-            <div className="min-h-[44px] sm:min-h-[36px] px-3.5 py-1.5 bg-[#1D170A] border border-[#D4AF37]/50 text-[#D4AF37] text-xs font-bold rounded-xl flex items-center gap-2 animate-pulse shadow-md">
-              <span className="w-2 h-2 rounded-full bg-[#D4AF37] animate-ping" />
-              <span>Tap Draw or Discard pile above</span>
-            </div>
-          )}
+  <>
+    {totalPoints < maxPointLimit && (
+      <button
+        id="btn-drop"
+        type="button"
+        onClick={handleDropClick}
+        className="min-h-[44px] sm:min-h-[36px] px-4 py-1.5 bg-[#261011] hover:bg-[#351416] text-[#F87171] border border-[#7F1D1D] rounded-xl text-xs sm:text-sm font-black shadow-md transition cursor-pointer"
+        title={`Drop this round for ${
+          turnsTakenThisRound === 0 ? 20 : 40
+        } points`}
+      >
+        DROP ROUND
+      </button>
+    )}
+
+    <div className="min-h-[44px] sm:min-h-[36px] px-3.5 py-1.5 bg-[#1D170A] border border-[#D4AF37]/50 text-[#D4AF37] text-xs font-bold rounded-xl flex items-center gap-2 animate-pulse shadow-md">
+      <span className="w-2 h-2 rounded-full bg-[#D4AF37] animate-ping" />
+      <span>Tap Draw or Discard pile above</span>
+    </div>
+  </>
+)}
         </div>
       </div>
 

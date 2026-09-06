@@ -12,7 +12,7 @@ import {
   Loader2,
 } from 'lucide-react';
 
-import { RANK_VALUE_MAP, isCardWildJoker } from '../game/rules';
+import { RANK_VALUE_MAP, isPrintedJoker } from '../game/rules';
 
 interface SelectRummyModalProps {
   cards: Card[];
@@ -66,8 +66,9 @@ export const SelectRummyModal: React.FC<SelectRummyModalProps> = ({
   };
 
   // Client-side structural validation only.
-  // In Hidden Joker mode, the secret Wild Joker must remain server-only.
-  // The server performs the authoritative natural-Rummy validation.
+  // The secret Wild Joker remains server-authoritative.
+  // A Wild Joker IS allowed in Natural Rummy.
+  // Only a printed Joker is forbidden.
   const clientValidation = useMemo(() => {
     if (selectedIds.size !== 3) return null;
 
@@ -82,15 +83,17 @@ export const SelectRummyModal: React.FC<SelectRummyModalProps> = ({
       };
     }
 
-    // Printed Jokers can never be part of a natural Rummy.
-    if (selectedCards.some((card) => card.isPrintedJoker || card.rank === 'JOKER' || card.suit === 'JOKER')) {
+    // Printed Jokers cannot be part of a Natural Rummy.
+    // Wild Jokers ARE allowed.
+    if (selectedCards.some((card) => isPrintedJoker(card))) {
       return {
         valid: false,
-        error: 'A natural Rummy cannot contain a Joker.',
+        error: 'A printed Joker cannot be part of a Natural Rummy.',
       };
     }
 
-    // All cards must have the same suit.
+    // All selected cards must have the same suit.
+    // A Wild Joker keeps its physical suit and may participate in the sequence.
     const sameSuit = selectedCards.every(
       (card) => card.suit === selectedCards[0].suit
     );
@@ -102,36 +105,86 @@ export const SelectRummyModal: React.FC<SelectRummyModalProps> = ({
       };
     }
 
-    // Check consecutive ranks, including A-2-3 and Q-K-A.
-    const values = selectedCards
+    // The client only checks the visible card structure.
+    // The server performs the authoritative Wild Joker substitution check.
+    const naturalCards = selectedCards.filter(
+      (card) => !card.isPrintedJoker
+    );
+
+    const values = naturalCards
       .map((card) => RANK_VALUE_MAP[card.rank] ?? 0)
       .sort((a, b) => a - b);
 
-    const isLowAceSequence =
-      values[0] === 1 &&
-      values[1] === 2 &&
-      values[2] === 3;
+    // Three natural cards: normal consecutive sequence.
+    if (values.length === 3) {
+      const isLowAceSequence =
+        values[0] === 1 &&
+        values[1] === 2 &&
+        values[2] === 3;
 
-    const isHighAceSequence =
-      values[0] === 1 &&
-      values[1] === 12 &&
-      values[2] === 13;
+      const isHighAceSequence =
+        values[0] === 1 &&
+        values[1] === 12 &&
+        values[2] === 13;
 
-    const isNormalSequence =
-      values[1] === values[0] + 1 &&
-      values[2] === values[1] + 1;
+      const isNormalSequence =
+        values[1] === values[0] + 1 &&
+        values[2] === values[1] + 1;
 
-    if (!isLowAceSequence && !isHighAceSequence && !isNormalSequence) {
+      if (!isLowAceSequence && !isHighAceSequence && !isNormalSequence) {
+        return {
+          valid: false,
+          error:
+            'The selected cards do not form a consecutive sequence (e.g. 2-3-4, A-2-3, or Q-K-A).',
+        };
+      }
+
+      return {
+        valid: true,
+        cards: selectedCards,
+      };
+    }
+
+    // A Wild Joker may fill the missing position.
+    // With two natural cards, the client cannot know whether a selected
+    // card is secretly Wild, so the server performs the final verification.
+    if (values.length === 2) {
+      const [a, b] = values;
+
+      const normalGap = b === a + 2;
+
+      const lowAceGap =
+        (a === 1 && b === 3);
+
+      const highAceGap =
+        (a === 12 && b === 14);
+
+      if (normalGap || lowAceGap || highAceGap) {
+        return {
+          valid: true,
+          cards: selectedCards,
+        };
+      }
+
+      // If the two natural cards are already consecutive, the Wild Joker
+      // may itself occupy one of the sequence positions.
+      if (b === a + 1) {
+        return {
+          valid: true,
+          cards: selectedCards,
+        };
+      }
+
       return {
         valid: false,
         error:
-          'The selected cards do not form a consecutive sequence (e.g. 2-3-4, A-2-3, or Q-K-A).',
+          'The selected cards cannot form a valid 3-card sequence, even with a Wild Joker.',
       };
     }
 
     return {
-      valid: true,
-      cards: selectedCards,
+      valid: false,
+      error: 'A valid Natural Rummy requires at least 2 natural cards.',
     };
   }, [selectedIds, cards]);
 
@@ -203,7 +256,7 @@ export const SelectRummyModal: React.FC<SelectRummyModalProps> = ({
         <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden p-3 sm:p-5 space-y-3">
           {/* Instructions */}
           <p className="text-xs sm:text-sm text-[#8FA399] text-center leading-relaxed">
-            Select exactly 3 natural cards that form a valid pure sequence (same suit, consecutive ranks, no Jokers).
+            Select exactly 3 cards that form a valid Natural Rummy (same suit, consecutive ranks; a Wild Joker may be used, but a printed Joker cannot).
           </p>
 
           {/* Selected Count */}
@@ -261,7 +314,7 @@ export const SelectRummyModal: React.FC<SelectRummyModalProps> = ({
                   <ShieldAlert className="w-4 h-4 text-[#D4AF37] shrink-0" />
                   <span className="font-medium text-xs">
                     {clientValidation.error ||
-                      'Selection is not a pure consecutive same-suit sequence.'}
+                      'Selection does not form a valid Natural Rummy sequence.'}
                   </span>
                 </>
               )}
@@ -276,7 +329,7 @@ export const SelectRummyModal: React.FC<SelectRummyModalProps> = ({
             <div className="flex flex-wrap justify-center gap-2 sm:gap-2.5 p-1">
               {sortedCards.map((card) => {
                 const isSelected = selectedIds.has(card.id);
-                const isJoker = isCardWildJoker(card, wildJokerCard);
+                const isJoker = isPrintedJoker(card);
 
                 return (
                   <div

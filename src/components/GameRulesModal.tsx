@@ -117,6 +117,18 @@ export const GameRulesModal: React.FC<GameRulesModalProps> = ({ onClose }) => {
               <p>
                 <strong>Losing Players (CASE 2 - Has both RUMMY &amp; SECONDS):</strong> Only the point values of remaining ungrouped/invalid cards are added to their score.
               </p>
+              <p>
+  <strong>Perfect 13-card grouping:</strong> If a non-winning player has all
+  13 cards in valid RUMMY/SECONDS/SET groups, they receive exactly
+  <strong> 2 points</strong> for that round.
+</p>
+
+<p>
+  <strong>Drop:</strong> A player may drop only on their turn before drawing
+  while their cumulative score is below 201. A first-turn drop gives
+  <strong> 20 points</strong>; a later drop gives
+  <strong> 40 points</strong>. Drop is unavailable after a player has declared.
+</p>
               <div className="grid grid-cols-2 gap-2 mt-2 font-mono text-[11px] bg-[#050807] p-2 rounded border border-[#17211C]">
                 <div>A, K, Q, J, 10 = 10 pts</div>
                 <div>9 through 2 = Pip value</div>
@@ -132,7 +144,7 @@ export const GameRulesModal: React.FC<GameRulesModalProps> = ({ onClose }) => {
               Elimination &amp; Final Winner
             </h4>
             <p className="text-xs text-[#C8D1CD] leading-relaxed">
-              When a player’s cumulative score exceeds the configured limit (e.g. 101 or 201), they are <strong>ELIMINATED</strong> from the match. When only <strong>one active player</strong> remains, that player is declared the <strong>FINAL WINNER</strong>!
+              When a player’s cumulative score exceeds 201 points, they are <strong>ELIMINATED</strong> from the match. When only <strong>one active player</strong> remains, that player is declared the <strong>FINAL WINNER</strong>!
             </p>
           </div>
         </div>

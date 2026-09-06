@@ -14,7 +14,7 @@ import {
   FinalReviewPlayerDecision,
   RoundScoreRecord,
 } from '../src/game/types';
-import { dealCards } from '../src/game/deck';
+import { dealCards, getDeckCountForPlayerCount } from '../src/game/deck';
 import { evaluate13CardHand } from '../src/game/handEvaluator';
 import { classifyCombination } from '../src/game/combinationValidator';
 import {
@@ -97,13 +97,15 @@ export class RoomManager {
       totalPoints: 0,
       status: 'ACTIVE',
       hasDrawn: false,
+      turnsTakenThisRound: 0,
+      hasDroppedThisRound: false,
     };
 
     const room: ServerRoom = {
       roomCode,
       phase: 'LOBBY',
-      settings,
-      deckCount: settings.maxPlayers <= 3 ? 1 : 2,
+      settings: { ...settings, maxPointLimit: 201 },
+      deckCount: getDeckCountForPlayerCount(settings.maxPlayers),
       players: [hostPlayer],
       activePlayerIndex: 0,
       turnPhase: 'DRAW',
@@ -189,6 +191,8 @@ export class RoomManager {
       totalPoints: 0,
       status: 'ACTIVE',
       hasDrawn: false,
+      turnsTakenThisRound: 0,
+      hasDroppedThisRound: false,
     };
 
     room.players.push(newPlayer);
@@ -226,6 +230,8 @@ export class RoomManager {
       totalPoints: 0,
       status: 'ACTIVE',
       hasDrawn: false,
+      turnsTakenThisRound: 0,
+      hasDroppedThisRound: false,
     };
 
     room.players.push(botPlayer);
@@ -500,8 +506,8 @@ export class RoomManager {
       };
     }
 
-    // Deck sizing: 2 or 3 active players -> 1 deck; 4-6 active players -> 2 decks
-    room.deckCount = activePlayers.length <= 3 ? 1 : 2;
+    // Deck sizing: 2 players -> 1 deck, 3-6 -> 2 decks, 7-9 -> 3 decks.
+    room.deckCount = getDeckCountForPlayerCount(activePlayers.length);
 
     // Deal 13 fresh cards to each active player using the new round number for unique IDs
     const deal = dealCards(activeIds, activePlayers.length, roundNumber);
@@ -511,6 +517,8 @@ export class RoomManager {
 
     for (const p of room.players) {
       p.groups = undefined;
+      p.turnsTakenThisRound = 0;
+      p.hasDroppedThisRound = false;
       if (p.status === 'ACTIVE') {
         p.cards = deal.hands[p.id] || [];
         p.cardCount = p.cards.length;
@@ -809,6 +817,7 @@ export class RoomManager {
     const [discardedCard] = currentPlayer.cards.splice(cardIndex, 1);
     currentPlayer.cardCount = currentPlayer.cards.length;
     currentPlayer.hasDrawn = false;
+    currentPlayer.turnsTakenThisRound =(currentPlayer.turnsTakenThisRound || 0) + 1;
     room.discardPile.push(discardedCard);
 
     room.lastAction = {
@@ -828,6 +837,100 @@ export class RoomManager {
 
     return { success: true };
   }
+  public playerDrop(
+  roomCode: string,
+  playerId: string
+): { success: boolean; error?: string } {
+  const room = this.rooms.get(roomCode);
+  if (!room) return { success: false, error: 'Room not found' };
+
+  if (room.phase !== 'PLAYING') {
+    return { success: false, error: 'Game not currently active' };
+  }
+
+  if (room.awaitingFinalReview || room.finalReviewState) {
+    return {
+      success: false,
+      error: 'You cannot drop after a player has declared.',
+    };
+  }
+
+  const currentPlayer = room.players[room.activePlayerIndex];
+
+  if (!currentPlayer || currentPlayer.id !== playerId) {
+    return {
+      success: false,
+      error: 'You can only drop on your own turn.',
+    };
+  }
+
+  if (currentPlayer.status !== 'ACTIVE') {
+    return {
+      success: false,
+      error: 'Player is not active.',
+    };
+  }
+
+  if (currentPlayer.hasDroppedThisRound) {
+    return {
+      success: false,
+      error: 'You have already dropped this round.',
+    };
+  }
+
+  // Drop is available only before drawing.
+  if (room.turnPhase !== 'DRAW') {
+    return {
+      success: false,
+      error: 'Drop is only available before drawing on your turn.',
+    };
+  }
+
+  // Player must be below the 201 limit.
+  if (currentPlayer.totalPoints >= room.settings.maxPointLimit) {
+    return {
+      success: false,
+      error:
+        'Drop is not available when your score is at or above the maximum limit.',
+    };
+  }
+
+  const penalty =
+    (currentPlayer.turnsTakenThisRound || 0) === 0 ? 20 : 40;
+
+  currentPlayer.hasDroppedThisRound = true;
+  currentPlayer.hasDrawn = false;
+
+  this.addSystemMessage(
+    room,
+    `↩️ ${currentPlayer.name} dropped this round and will receive ${penalty} points.`
+  );
+
+  room.lastAction = {
+    type: 'DROP',
+    playerId: currentPlayer.id,
+    playerName: currentPlayer.name,
+    timestamp: Date.now(),
+  };
+
+  const remainingRoundPlayers = room.players.filter(
+    (p) => p.status === 'ACTIVE' && !p.hasDroppedThisRound
+  );
+
+  // If everyone else has dropped, the last remaining player wins the round.
+  if (remainingRoundPlayers.length === 1) {
+    this.finalizeRoundScoring(room, remainingRoundPlayers[0].id);
+    this.broadcastRoomState(roomCode);
+    return { success: true };
+  }
+
+  this.advanceTurn(room);
+  this.broadcastRoomState(roomCode);
+
+  this.checkTriggerBotTurn(room);
+
+  return { success: true };
+}
 
   public playerDeclare(
     roomCode: string,
@@ -955,8 +1058,11 @@ export class RoomManager {
         });
 
         const remainingActivePlayers = room.players.filter(
-          (p) => p.status === 'ACTIVE' && p.id !== currentPlayer.id
-        );
+  (p) =>
+    p.status === 'ACTIVE' &&
+    !p.hasDroppedThisRound &&
+    p.id !== currentPlayer.id
+);
 
         const declarerDecision: FinalReviewPlayerDecision = {
           playerId: currentPlayer.id,
@@ -1094,7 +1200,12 @@ export class RoomManager {
       const currentId = room.finalReviewState.currentReviewPlayerId;
       const player = room.players.find((p) => p.id === currentId);
 
-      if (!player || player.status !== 'ACTIVE' || (!player.isBot && !player.connected)) {
+      if (
+  !player ||
+  player.status !== 'ACTIVE' ||
+  player.hasDroppedThisRound ||
+  (!player.isBot && !player.connected)
+) {
         room.finalReviewState.playerDecisions[currentId] = {
           playerId: currentId,
           playerName: player?.name || currentId,
@@ -1532,7 +1643,7 @@ if (!validation.valid || !validation.cards) {
 
   return {
     success: false,
-    error: 'The selected cards do not form a valid natural Rummy.',
+    error: validation.error || 'The selected cards do not form a valid natural Rummy.',
   };
 }
 
@@ -1646,7 +1757,7 @@ if (!validation.valid || !validation.cards) {
       orderIndex = (orderIndex + 1) % room.roundTurnOrder.length;
       const candidateId = room.roundTurnOrder[orderIndex];
       const p = room.players.find((pl) => pl.id === candidateId);
-      if (p && p.status === 'ACTIVE') {
+      if (p && p.status === 'ACTIVE' && !p.hasDroppedThisRound) {
         nextPlayerId = candidateId;
         break;
       }

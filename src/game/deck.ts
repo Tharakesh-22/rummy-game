@@ -7,15 +7,16 @@ import { STANDARD_SUITS, STANDARD_RANKS } from './rules';
  * 4, 5, or 6 players -> 2 decks
  */
 export function getDeckCountForPlayerCount(playerCount: number): number {
-  if (playerCount <= 3) {
-    return 1;
-  }
-  return 2;
+  if (playerCount <= 2) return 1;
+  if (playerCount <= 6) return 2;
+  if (playerCount <= 9) return 3;
+
+  throw new Error('A maximum of 9 players is supported.');
 }
 
 /**
  * Creates full deck according to player count:
- * Each deck has 52 standard cards + 2 printed Jokers.
+ * Each deck has 52 standard cards + 1 printed Jokers.
  * Each card receives a guaranteed globally unique ID.
  */
 export function createDeck(playerCount: number, roundNumber: number = 1): Card[] {
@@ -36,16 +37,9 @@ export function createDeck(playerCount: number, roundNumber: number = 1): Card[]
       }
     }
 
-    // 2 printed Jokers per deck
+    // 1 printed Joker per deck
     cards.push({
       id: `r${roundNumber}-d${d}-PJ-1`,
-      suit: 'JOKER',
-      rank: 'JOKER',
-      deckIndex: d,
-      isPrintedJoker: true,
-    });
-    cards.push({
-      id: `r${roundNumber}-d${d}-PJ-2`,
       suit: 'JOKER',
       rank: 'JOKER',
       deckIndex: d,

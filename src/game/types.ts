@@ -88,7 +88,7 @@ export type DeclarationUIState =
   | 'MATCH_OVER';
 
 export interface GameSettings {
-  maxPlayers: number; // 2 to 6
+  maxPlayers: number; // 2 to 9
   jokerMode: JokerMode;
   maxPointLimit: number; // e.g., 101, 201, 80
   turnTimeoutSeconds: number; // e.g. 45 seconds (or 0 for untimed)
@@ -108,6 +108,8 @@ export interface Player {
   totalPoints: number;
   status: PlayerStatus;
   hasDrawn: boolean;
+  turnsTakenThisRound?: number;
+  hasDroppedThisRound?: boolean;
   groups?: Card[][]; // User's custom arranged groups for UI display
 }
 
@@ -222,7 +224,7 @@ export interface GameRoomState {
   hiddenJokerState?: HiddenJokerState;
   turnOrderSelection?: TurnOrderResult | null;
   lastAction?: {
-    type: 'DRAW_CLOSED' | 'DRAW_OPEN' | 'DISCARD' | 'DECLARE' | 'TIMEOUT';
+    type: 'DRAW_CLOSED' | 'DRAW_OPEN' | 'DISCARD' | 'DROP' | 'DECLARE' | 'TIMEOUT';
     playerId: string;
     playerName: string;
     card?: Card;

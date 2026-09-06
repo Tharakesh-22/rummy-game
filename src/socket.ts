@@ -73,6 +73,14 @@ export function drawCardViaSocket(
   s.emit('game:draw', { roomCode, playerId, pile, handCardIds });
 }
 
+export function dropRoundViaSocket(
+  roomCode: string,
+  playerId: string
+) {
+  const s = getSocket();
+  s.emit('game:drop', { roomCode, playerId });
+}
+
 export function discardCardViaSocket(roomCode: string, playerId: string, cardId: string) {
   const s = getSocket();
   s.emit('game:discard', { roomCode, playerId, cardId });

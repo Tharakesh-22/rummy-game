@@ -165,8 +165,22 @@ export function isRummy(cards: Card[], wildJokerCard?: Card | null): boolean {
 export function isSeconds(cards: Card[], wildJokerCard?: Card | null): boolean {
   if (cards.length < 3) return false;
 
-  const hasJoker = cards.some((card) => isCardWildJoker(card, wildJokerCard));
-  if (!hasJoker) return false;
+  const jokers = cards.filter((card) =>
+    isCardWildJoker(card, wildJokerCard)
+  );
+
+  const naturals = cards.filter(
+    (card) => !isCardWildJoker(card, wildJokerCard)
+  );
+
+  if (jokers.length === 0) return false;
+
+  // Special 3-card Seconds case:
+  // 1 natural card + 2 Wild Jokers.
+  // Example: K♥ + Wild Joker + Wild Joker.
+  if (cards.length === 3 && naturals.length === 1 && jokers.length === 2) {
+    return naturals[0].suit !== 'JOKER';
+  }
 
   return isValidSameSuitSequence(cards, wildJokerCard);
 }

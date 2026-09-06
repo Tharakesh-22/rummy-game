@@ -173,10 +173,96 @@ export function runAutomatedTests(): TestCaseResult[] {
   record('Card Values', 'Wild Joker card is 0 points', getCardPointValue(card('S', '2'), wild2D) === 0);
 
   // 13. Deck configurations
-  record('Deck Selection', '2 players uses 1 deck (54 cards)', getDeckCountForPlayerCount(2) === 1 && createDeck(2).length === 54);
-  record('Deck Selection', '3 players uses 1 deck (54 cards)', getDeckCountForPlayerCount(3) === 1 && createDeck(3).length === 54);
-  record('Deck Selection', '4 players uses 2 decks (108 cards)', getDeckCountForPlayerCount(4) === 2 && createDeck(4).length === 108);
-  record('Deck Selection', '6 players uses 2 decks (108 cards)', getDeckCountForPlayerCount(6) === 2 && createDeck(6).length === 108);
+record(
+  'Deck Selection',
+  '2 players uses 1 deck with 1 printed Joker',
+  getDeckCountForPlayerCount(2) === 1 &&
+    createDeck(2).length === 53 &&
+    createDeck(2).filter((c) => c.isPrintedJoker).length === 1
+);
+
+record(
+  'Deck Selection',
+  '3 players uses 2 decks with 2 printed Jokers',
+  getDeckCountForPlayerCount(3) === 2 &&
+    createDeck(3).length === 106 &&
+    createDeck(3).filter((c) => c.isPrintedJoker).length === 2
+);
+
+record(
+  'Deck Selection',
+  '6 players uses 2 decks with 2 printed Jokers',
+  getDeckCountForPlayerCount(6) === 2 &&
+    createDeck(6).length === 106 &&
+    createDeck(6).filter((c) => c.isPrintedJoker).length === 2
+);
+
+record(
+  'Deck Selection',
+  '9 players uses 3 decks with 3 printed Jokers',
+  getDeckCountForPlayerCount(9) === 3 &&
+    createDeck(9).length === 159 &&
+    createDeck(9).filter((c) => c.isPrintedJoker).length === 3
+);
+const firstTurnDropPlayer: any = {
+  id: 'drop1',
+  name: 'Drop First Turn',
+  totalPoints: 0,
+  cards: valid13Cards,
+  status: 'ACTIVE',
+  hasDroppedThisRound: true,
+  turnsTakenThisRound: 0,
+};
+
+const laterDropPlayer: any = {
+  id: 'drop2',
+  name: 'Drop Later',
+  totalPoints: 0,
+  cards: valid13Cards,
+  status: 'ACTIVE',
+  hasDroppedThisRound: true,
+  turnsTakenThisRound: 2,
+};
+
+const dropWinner: any = {
+  id: 'drop3',
+  name: 'Winner',
+  totalPoints: 0,
+  cards: valid13Cards,
+  status: 'ACTIVE',
+};
+
+const firstDropResult = calculateRoundScoring(
+  [firstTurnDropPlayer, dropWinner],
+  'drop3',
+  wild2D,
+  1,
+  201
+);
+
+const laterDropResult = calculateRoundScoring(
+  [laterDropPlayer, dropWinner],
+  'drop3',
+  wild2D,
+  2,
+  201
+);
+
+record(
+  'Drop Scoring',
+  'First-turn drop receives exactly 20 points',
+  firstDropResult.playerScores.find(
+    (p) => p.playerId === 'drop1'
+  )?.roundPoints === 20
+);
+
+record(
+  'Drop Scoring',
+  'Later drop receives exactly 40 points',
+  laterDropResult.playerScores.find(
+    (p) => p.playerId === 'drop2'
+  )?.roundPoints === 40
+);
 
   // 14. Elimination & Final Winner
   const testPlayers: any[] = [
@@ -760,12 +846,24 @@ export function runAutomatedTests(): TestCaseResult[] {
     valRes2.valid === false
   );
 
-  // 17.3 Sequence containing Wild Joker -> rejected
-  const test3CardsWild = [card('S', '7'), card('S', '8'), card('S', '9')];
-  const valRes3 = validateNaturalRummy3Cards(test3CardsWild.map(c => c.id), test3CardsWild, card('S', '8')); // 8♠ is wild
-  record(cat17, '17.3 Sequence containing Wild Joker is rejected for natural Rummy reveal',
-    valRes3.valid === false
-  );
+// 17.3 Sequence containing Wild Joker -> accepted
+const test3CardsWild = [
+  card('S', '7'),
+  card('S', '8'),
+  card('S', '9')
+];
+
+const valRes3 = validateNaturalRummy3Cards(
+  test3CardsWild.map(c => c.id),
+  test3CardsWild,
+  card('S', '8')
+);
+
+record(
+  cat17,
+  '17.3 Sequence containing Wild Joker is accepted for natural Rummy reveal',
+  valRes3.valid === true
+);
 
   // 17.4 Sequence containing Printed Joker -> rejected
   const test3CardsPrinted = [card('S', '7'), card('S', '8'), printedJoker];
@@ -1129,74 +1227,131 @@ export function runAutomatedTests(): TestCaseResult[] {
   // ==========================================
   const cat19 = '19. Priority 13 Blind Validator & Hidden Joker Test Cases';
 
-  // CASE 1: Visible cards: 8♦ 9♦ 10♦ J♦. Hidden Wild Joker is J. Selecting 9♦ 10♦ J♦ must FAIL.
+  // CASE 1: Hidden Wild Joker is J.
+  // Selecting 9♦ 10♦ J♦ is VALID because a Wild Joker is allowed in Natural Rummy.
   const c8D = card('D', '8', 'case1-8d');
   const c9D = card('D', '9', 'case1-9d');
   const c10D = card('D', '10', 'case1-10d');
   const cJD = card('D', 'J', 'case1-jd');
   const wildJokerJ = card('S', 'J', 'wild-j');
-  const case1Res = validateNaturalRummy3Cards(['case1-9d', 'case1-10d', 'case1-jd'], [c8D, c9D, c10D, cJD], wildJokerJ);
-  record(
-    cat19,
-    '19.1 Case 1: Selecting 9♦ 10♦ J♦ fails when hidden Wild Joker is J',
-    case1Res.valid === false && case1Res.error?.includes('Wild Joker') === true
+
+  const case1Res = validateNaturalRummy3Cards(
+    ['case1-9d', 'case1-10d', 'case1-jd'],
+    [c8D, c9D, c10D, cJD],
+    wildJokerJ
   );
 
-  // CASE 2: Visible cards: 8♠ 9♠ 10♠. Hidden Wild Joker is 9. Selecting 8♠ 9♠ 10♠ must FAIL.
+  record(
+    cat19,
+    '19.1 Selecting 9♦ 10♦ J♦ is valid when J is the Wild Joker',
+    case1Res.valid === true
+  );
+
+  // CASE 2: Hidden Wild Joker is 9.
+  // 8♠ 9♠ 10♠ is VALID because 9♠ is allowed as the Wild Joker.
   const c8S = card('S', '8', 'case2-8s');
   const c9S = card('S', '9', 'case2-9s');
   const c10S = card('S', '10', 'case2-10s');
   const wildJoker9 = card('H', '9', 'wild-9');
-  const case2Res = validateNaturalRummy3Cards(['case2-8s', 'case2-9s', 'case2-10s'], [c8S, c9S, c10S], wildJoker9);
-  record(
-    cat19,
-    '19.2 Case 2: Selecting 8♠ 9♠ 10♠ fails when hidden Wild Joker is 9',
-    case2Res.valid === false && case2Res.error?.includes('Wild Joker') === true
+
+  const case2Res = validateNaturalRummy3Cards(
+    ['case2-8s', 'case2-9s', 'case2-10s'],
+    [c8S, c9S, c10S],
+    wildJoker9
   );
 
-  // CASE 3: Hidden Wild Joker is 5. Selecting 3♣ 4♣ 5♣ must FAIL because 5♣ is Wild.
+  record(
+    cat19,
+    '19.2 Selecting 8♠ 9♠ 10♠ is valid when 9 is the Wild Joker',
+    case2Res.valid === true
+  );
+
+  // CASE 3: Hidden Wild Joker is 5.
+  // 3♣ 4♣ 5♣ is VALID because 5♣ may be the Wild Joker.
   const c3C = card('C', '3', 'case3-3c');
   const c4C = card('C', '4', 'case3-4c');
   const c5C = card('C', '5', 'case3-5c');
   const wildJoker5 = card('D', '5', 'wild-5');
-  const case3Res = validateNaturalRummy3Cards(['case3-3c', 'case3-4c', 'case3-5c'], [c3C, c4C, c5C], wildJoker5);
-  record(
-    cat19,
-    '19.3 Case 3: Selecting 3♣ 4♣ 5♣ fails when hidden Wild Joker is 5',
-    case3Res.valid === false && case3Res.error?.includes('Wild Joker') === true
+
+  const case3Res = validateNaturalRummy3Cards(
+    ['case3-3c', 'case3-4c', 'case3-5c'],
+    [c3C, c4C, c5C],
+    wildJoker5
   );
 
-  // CASE 4: Hidden Wild Joker is 5. Selecting 8♦ 9♦ 10♦ must PASS.
-  const case4Res = validateNaturalRummy3Cards(['case1-8d', 'case1-9d', 'case1-10d'], [c8D, c9D, c10D], wildJoker5);
   record(
     cat19,
-    '19.4 Case 4: Selecting 8♦ 9♦ 10♦ passes when hidden Wild Joker is 5',
+    '19.3 Selecting 3♣ 4♣ 5♣ is valid when 5 is the Wild Joker',
+    case3Res.valid === true
+  );
+
+  // CASE 4: Hidden Wild Joker is 5.
+  // An unrelated natural sequence must also PASS.
+  const case4Res = validateNaturalRummy3Cards(
+    ['case1-8d', 'case1-9d', 'case1-10d'],
+    [c8D, c9D, c10D],
+    wildJoker5
+  );
+
+  record(
+    cat19,
+    '19.4 Selecting 8♦ 9♦ 10♦ passes when hidden Wild Joker is 5',
     case4Res.valid === true
   );
 
-  // CASE 5: Hidden Wild Joker is Ace. Selecting Q♥ K♥ A♥ must FAIL because A♥ is Wild.
+  // CASE 5: Hidden Wild Joker is Ace.
+  // Q♥ K♥ A♥ is VALID because A♥ may be the Wild Joker.
   const cQH = card('H', 'Q', 'case5-qh');
   const cKH = card('H', 'K', 'case5-kh');
   const cAH = card('H', 'A', 'case5-ah');
   const wildJokerA = card('S', 'A', 'wild-a');
-  const case5Res = validateNaturalRummy3Cards(['case5-qh', 'case5-kh', 'case5-ah'], [cQH, cKH, cAH], wildJokerA);
-  record(
-    cat19,
-    '19.5 Case 5: Selecting Q♥ K♥ A♥ fails when hidden Wild Joker is Ace',
-    case5Res.valid === false && case5Res.error?.includes('Wild Joker') === true
+
+  const case5Res = validateNaturalRummy3Cards(
+    ['case5-qh', 'case5-kh', 'case5-ah'],
+    [cQH, cKH, cAH],
+    wildJokerA
   );
 
-  // CASE 6: Hidden Wild Joker is Ace. Selecting 8♥ 9♥ 10♥ must PASS.
+  record(
+    cat19,
+    '19.5 Selecting Q♥ K♥ A♥ is valid when Ace is the Wild Joker',
+    case5Res.valid === true
+  );
+
+  // CASE 6: Hidden Wild Joker is Ace.
+  // An unrelated natural sequence must PASS.
   const c8H = card('H', '8', 'case6-8h');
   const c9H = card('H', '9', 'case6-9h');
   const c10H = card('H', '10', 'case6-10h');
-  const case6Res = validateNaturalRummy3Cards(['case6-8h', 'case6-9h', 'case6-10h'], [c8H, c9H, c10H], wildJokerA);
-  record(
-    cat19,
-    '19.6 Case 6: Selecting 8♥ 9♥ 10♥ passes when hidden Wild Joker is Ace',
-    case6Res.valid === true
+
+  const case6Res = validateNaturalRummy3Cards(
+    ['case6-8h', 'case6-9h', 'case6-10h'],
+    [c8H, c9H, c10H],
+    wildJokerA
   );
 
+  record(
+    cat19,
+    '19.6 Selecting 8♥ 9♥ 10♥ passes when hidden Wild Joker is Ace',
+    case6Res.valid === true
+  );
+// CASE 6A: Wild Joker fills a missing rank.
+// 2♣ + 4♣ + Wild Joker (7♣) can use the Wild Joker as 3♣.
+const c2C6A = card('C', '2', 'case6a-2c');
+const c4C6A = card('C', '4', 'case6a-4c');
+const wildJoker7C = card('C', '7', 'case6a-wild7');
+
+const case6ARes = validateNaturalRummy3Cards(
+  ['case6a-2c', 'case6a-4c', 'case6a-wild7'],
+  [c2C6A, c4C6A, wildJoker7C],
+  wildJoker7C
+);
+
+record(
+  cat19,
+  '19.6A Wild Joker can fill a missing rank in 2♣ 4♣ + Wild Joker',
+  case6ARes.valid === true
+);
   // CASE 7: Selected cards contain a printed Joker. Must FAIL.
   const printedJokerCard: Card = { id: 'pj-c7', suit: 'JOKER', rank: 'JOKER', isPrintedJoker: true, deckIndex: 0 };
   const case7Res = validateNaturalRummy3Cards(['case6-8h', 'case6-9h', 'pj-c7'], [c8H, c9H, printedJokerCard], card('C', '2'));

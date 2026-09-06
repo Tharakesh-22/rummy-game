@@ -497,6 +497,7 @@ export const GameTable: React.FC<GameTableProps> = ({
                 {roomState.lastAction.type === 'DRAW_CLOSED' && 'drew from closed pile'}
                 {roomState.lastAction.type === 'DRAW_OPEN' && 'picked from discard pile'}
                 {roomState.lastAction.type === 'DISCARD' && `discarded ${roomState.lastAction.card?.rank}${roomState.lastAction.card?.suit ? SUIT_SYMBOLS[roomState.lastAction.card.suit] : ''}`}
+                {roomState.lastAction.type === 'DROP' &&  'dropped this round'}
                 {roomState.lastAction.type === 'DECLARE' && 'declared hand!'}
               </span>
             </div>

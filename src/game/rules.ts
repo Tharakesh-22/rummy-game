@@ -148,11 +148,11 @@ export function isCardWildJoker(card: Card, wildJokerCard: Card | null | undefin
 
 export const GAME_RULES_CONFIG = {
   MIN_PLAYERS: 2,
-  MAX_PLAYERS: 6,
+  MAX_PLAYERS: 9,
   HAND_SIZE: 13,
   PENALTY_NO_RUMMY_OR_SECONDS: 80,
   PENALTY_WRONG_DECLARE: 80,
-  DEFAULT_MAX_POINTS: 101,
+  DEFAULT_MAX_POINTS: 201,
   AVAILABLE_MAX_POINTS: [80, 101, 150, 201],
-  DEFAULT_TURN_TIMEOUT: 45, // seconds
+  DEFAULT_TURN_TIMEOUT: 60, // seconds
 };

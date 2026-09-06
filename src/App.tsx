@@ -9,6 +9,7 @@ import {
   addBotViaSocket,
   startRoomViaSocket,
   startNextRoundViaSocket,
+  dropRoundViaSocket,
   drawCardViaSocket,
   discardCardViaSocket,
   declareHandViaSocket,
@@ -194,6 +195,15 @@ export default function App() {
     }, 6000);
   };
 
+  const handleDropRound = () => {
+  if (!roomState) return;
+
+  dropRoundViaSocket(
+    roomState.roomCode,
+    myPlayerId
+  );
+};
+
   const handleDrawCard = (pile: 'closed' | 'open') => {
     if (!roomState) return;
     drawCardViaSocket(roomState.roomCode, myPlayerId, pile);
@@ -307,8 +317,12 @@ export default function App() {
               hasRevealedRummy={roomState.hiddenJokerState?.players?.[myPlayerId]?.rummyRevealed}
               isOpeningPlayer={myPlayerId === (roomState.openingPlayerId || roomState.hiddenJokerState?.openingPlayerId)}
               onDiscard={handleDiscardCard}
+              onDrop={handleDropRound}
               onDeclare={handleOpenDeclareFlow}
               onRevealHiddenJoker={(cardIds) => requestRevealHiddenJokerViaSocket(roomState.roomCode, myPlayerId, cardIds)}
+              totalPoints={myPlayer.totalPoints}
+maxPointLimit={roomState.settings.maxPointLimit}
+turnsTakenThisRound={myPlayer.turnsTakenThisRound || 0}
             />
           )}
         </div>

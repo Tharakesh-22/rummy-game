@@ -50,7 +50,7 @@ export const Lobby: React.FC<LobbyProps> = ({
   // Creation Settings
   const [maxPlayers, setMaxPlayers] = useState<number>(2);
   const [jokerMode, setJokerMode] = useState<JokerMode>('OPEN');
-  const [maxPointLimit, setMaxPointLimit] = useState<number>(101);
+  const maxPointLimit = 201;
 
   const deckCount = getDeckCountForPlayerCount(maxPlayers);
   const totalDeckCards = createDeck(maxPlayers).length;
@@ -318,13 +318,13 @@ export const Lobby: React.FC<LobbyProps> = ({
               />
             </div>
 
-            {/* Player Count Selection (2 - 6) */}
+            {/* Player Count Selection (2 - 9) */}
             <div>
               <label className="block text-xs font-bold uppercase tracking-wider text-[#8FA399] mb-1.5">
                 Number of Players: {maxPlayers}
               </label>
-              <div className="grid grid-cols-5 gap-1.5">
-                {[2, 3, 4, 5, 6].map((num) => (
+              <div className="grid grid-cols-4 sm:grid-cols-8 gap-1.5">
+  {[2, 3, 4, 5, 6, 7, 8, 9].map((num) => (
                   <button
                     key={num}
                     type="button"
@@ -342,7 +342,7 @@ export const Lobby: React.FC<LobbyProps> = ({
               <p className="text-[11px] text-[#52B788] mt-1.5 flex items-center gap-1 font-medium">
                 <Layers className="w-3 h-3" />
                 <span>
-                  Automatic: {deckCount} deck ({totalDeckCards} cards total with {deckCount * 2} printed Jokers)
+                  Automatic: {deckCount} deck{deckCount !== 1 ? 's' : ''} ({totalDeckCards} cards total with {deckCount} printed Joker{deckCount !== 1 ? 's' : ''})
                 </span>
               </p>
             </div>
@@ -391,31 +391,30 @@ export const Lobby: React.FC<LobbyProps> = ({
               </div>
             </div>
 
-            {/* Max Point Limit */}
-            <div>
-              <label className="block text-xs font-bold uppercase tracking-wider text-[#8FA399] mb-1.5">
-                Elimination Limit: {maxPointLimit} Points
-              </label>
-              <div className="grid grid-cols-4 gap-1.5">
-                {[80, 101, 150, 201].map((pts) => (
-                  <button
-                    key={pts}
-                    type="button"
-                    onClick={() => setMaxPointLimit(pts)}
-                    className={`py-1.5 text-xs font-bold rounded-lg transition border cursor-pointer ${
-                      maxPointLimit === pts
-                        ? 'bg-[#D4AF37] border-[#E5C158] text-[#0A0F0D] font-black shadow-md'
-                        : 'bg-[#121A16] border-[#1F2C24] text-[#8FA399] hover:bg-[#1A2520] hover:text-[#FAFBFB]'
-                    }`}
-                  >
-                    {pts} pts
-                  </button>
-                ))}
-              </div>
-              <span className="text-[10px] text-[#7A8A82] mt-1 block">
-                Players with cumulative score &gt; {maxPointLimit} are eliminated.
-              </span>
-            </div>
+{/* Max Point Limit */}
+<div>
+  <label className="block text-xs font-bold uppercase tracking-wider text-[#8FA399] mb-1.5">
+    Game Style
+  </label>
+
+  <div className="p-3 bg-[#1D170A] border border-[#D4AF37] rounded-xl">
+    <div className="flex items-center justify-between gap-3">
+      <div>
+        <p className="text-sm font-black text-[#FAFBFB]">
+          201 Style
+        </p>
+
+        <p className="text-[10px] text-[#AFA47A] mt-0.5">
+          Players are eliminated when cumulative score exceeds 201.
+        </p>
+      </div>
+
+      <span className="px-2.5 py-1 bg-[#D4AF37] text-[#0A0F0D] rounded-lg text-xs font-black">
+        201 pts
+      </span>
+    </div>
+  </div>
+</div>
 
             <button
               id="btn-submit-create"

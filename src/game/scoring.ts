@@ -50,11 +50,43 @@ export function calculateRoundScoring(
 
     const submission = submittedHands ? submittedHands[player.id] : undefined;
 
+    if (player.hasDroppedThisRound) {
+  const roundPoints = (player.turnsTakenThisRound || 0) === 0 ? 20 : 40;
+  const newTotal = player.totalPoints + roundPoints;
+  const isEliminated = newTotal > maxPointLimit;
+
+  if (isEliminated) {
+    newlyEliminatedIds.push(player.id);
+  }
+
+  playerScores.push({
+    playerId: player.id,
+    playerName: player.name,
+    hasRummy: false,
+    hasSeconds: false,
+    roundPoints,
+    totalPoints: newTotal,
+    status: isEliminated ? 'ELIMINATED' : 'ACTIVE',
+    hand: player.cards,
+    combinations: [],
+    ungroupedCards: player.cards,
+    isWinner: false,
+    statusReason:
+      roundPoints === 20
+        ? 'First-turn drop (20 pts)'
+        : 'Drop (40 pts)',
+  });
+
+  continue;
+}
+
     if (player.id === winnerId) {
       // Winner receives 0 points and preserves declared grouping
       let combinations = [];
       let ungroupedCards: Card[] = [];
       let hasSeconds = false;
+
+      
 
       if (submission && submission.groups.length > 0) {
         const valRes = validateSubmittedHand(
@@ -165,12 +197,17 @@ const statusReason = submission?.couldNotGroup
     }
   }
 
-  // Check remaining active players
-  const activePlayers = playerScores.filter((p) => p.status === 'ACTIVE');
-  let finalWinnerId: string | null = null;
-  if (activePlayers.length === 1) {
-    finalWinnerId = activePlayers[0].playerId;
-  }
+// Check remaining active players.
+// Dropped players are not eligible to become the final winner.
+const activePlayers = playerScores.filter(
+  (p) => p.status === 'ACTIVE'
+);
+
+let finalWinnerId: string | null = null;
+
+if (activePlayers.length === 1) {
+  finalWinnerId = activePlayers[0].playerId;
+}
 
   return {
     roundNumber,

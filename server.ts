@@ -132,6 +132,22 @@ async function startServer() {
     );
 
     socket.on(
+  'game:drop',
+  (data: { roomCode: string; playerId: string }) => {
+    const result = roomManager.playerDrop(
+      data.roomCode,
+      data.playerId
+    );
+
+    if (!result.success) {
+      socket.emit('game:error', {
+        message: result.error,
+      });
+    }
+  }
+);
+
+    socket.on(
       'game:discard',
       (data: { roomCode: string; playerId: string; cardId: string }) => {
         const result = roomManager.playerDiscardCard(

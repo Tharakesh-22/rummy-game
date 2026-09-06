@@ -1,6 +1,10 @@
 import { Card, CombinationGroup, CombinationType } from './types';
-import { isValidSameSuitSequence, isDuplicateSet, isNaturalRummy, isRummy } from './combinationValidator';
-import { getCardPointValue } from './rules';
+import {
+  isValidSameSuitSequence,
+  isDuplicateSet,
+  isRummy,
+} from './combinationValidator';
+import { getCardPointValue, isCardWildJoker } from './rules';
 
 export interface SubmittedGroupInput {
   type?: CombinationType;
@@ -28,10 +32,14 @@ function normalizeSubmittedGroups(
 
     if (Array.isArray(grp)) {
       if (grp.length === 0) return { cardIds: [] };
+
       if (typeof grp[0] === 'string') {
         return { cardIds: grp as string[] };
       }
-      return { cardIds: (grp as Card[]).map((c) => c.id) };
+
+      return {
+        cardIds: (grp as Card[]).map((c) => c.id),
+      };
     }
 
     if (typeof grp === 'object' && 'cardIds' in grp) {
@@ -43,15 +51,36 @@ function normalizeSubmittedGroups(
 }
 
 /**
+ * Special 3-card Seconds:
+ *
+ * One natural card + two Wild Jokers is a valid Seconds group.
+ *
+ * Example:
+ * K♥ + Wild Joker + Wild Joker
+ *
+ * The two Wild Jokers can represent the other two cards of the set.
+ */
+function isSpecialSecondsGroup(
+  cards: Card[],
+  wildJokerCard?: Card | null
+): boolean {
+  if (cards.length !== 3) return false;
+
+  const wildCards = cards.filter((card) =>
+    isCardWildJoker(card, wildJokerCard)
+  );
+
+  const naturalCards = cards.filter(
+    (card) => !isCardWildJoker(card, wildJokerCard)
+  );
+
+  return wildCards.length === 2 && naturalCards.length === 1;
+}
+
+/**
  * Validates a player's authoritative submitted grouping for round scoring.
  *
- * Guarantees:
- * - The server evaluates the player's EXACT submitted groups (no re-optimization).
- * - A Wild Joker can complete a continuous same-suit sequence (classified as RUMMY).
- * - If both RUMMY and SECONDS are valid, score is sum of ungrouped cards (max 80).
- * - If either RUMMY or SECONDS is missing, score is exactly 80 points.
- * - Cards in invalid groups become ungrouped cards.
- * - Validated against player's actual hand cards to prevent card injection.
+ * The server evaluates the player's EXACT submitted groups.
  */
 export function validateSubmittedHand(
   playerCards: Card[],
@@ -60,6 +89,7 @@ export function validateSubmittedHand(
   ungroupedCardIds?: string[]
 ): SubmittedHandValidationResult {
   const cardMap = new Map<string, Card>();
+
   for (const c of playerCards) {
     cardMap.set(c.id, c);
   }
@@ -82,6 +112,7 @@ export function validateSubmittedHand(
           calculatedPoints: 80,
         };
       }
+
       if (!cardMap.has(id)) {
         return {
           isValidSubmission: false,
@@ -93,6 +124,7 @@ export function validateSubmittedHand(
           calculatedPoints: 80,
         };
       }
+
       seenCardIds.add(id);
     }
   }
@@ -109,6 +141,7 @@ export function validateSubmittedHand(
         calculatedPoints: 80,
       };
     }
+
     if (!cardMap.has(id)) {
       return {
         isValidSubmission: false,
@@ -120,87 +153,146 @@ export function validateSubmittedHand(
         calculatedPoints: 80,
       };
     }
+
     seenCardIds.add(id);
   }
 
-  // Any cards from player's hand that were not explicitly grouped or ungrouped are treated as ungrouped
+  // Any cards not explicitly grouped are treated as ungrouped
   const ungroupedCards: Card[] = [];
+
   for (const c of playerCards) {
     if (!seenCardIds.has(c.id) || explicitUngroupedIds.has(c.id)) {
       ungroupedCards.push(c);
     }
   }
 
-  // 2. Evaluate each submitted group strictly as submitted
+  // 2. Evaluate each submitted group
   const combinations: CombinationGroup[] = [];
 
   for (const grp of normalizedGroups) {
-    const grpCards = grp.cardIds.map((id) => cardMap.get(id)!).filter(Boolean);
+    const grpCards = grp.cardIds
+      .map((id) => cardMap.get(id)!)
+      .filter(Boolean);
+
     if (grpCards.length === 0) continue;
 
     if (grpCards.length < 3) {
-      // Groups with less than 3 cards cannot form combinations
       ungroupedCards.push(...grpCards);
       continue;
     }
 
-    const isSeq = isValidSameSuitSequence(grpCards, wildJokerCard);
-    const isSet = isDuplicateSet(grpCards, wildJokerCard);
+    /*
+     * IMPORTANT:
+     *
+     * Check this BEFORE Duplicate Sets.
+     *
+     * Example:
+     * K♥ + Wild Joker + Wild Joker
+     *
+     * must be SECONDS, not DUPLICATE SETS.
+     */
+    const isSpecialSeconds = isSpecialSecondsGroup(
+      grpCards,
+      wildJokerCard
+    );
+
+    if (isSpecialSeconds) {
+      combinations.push({
+        type: 'SECONDS',
+        cards: grpCards,
+        description: `SECONDS (${grpCards.length} cards)`,
+      });
+
+      continue;
+    }
+
+    const isSeq = isValidSameSuitSequence(
+      grpCards,
+      wildJokerCard
+    );
+
+    const isSet = isDuplicateSet(
+      grpCards,
+      wildJokerCard
+    );
 
     if (!isSeq && !isSet) {
-      // Invalid group: all cards are ungrouped
       ungroupedCards.push(...grpCards);
       continue;
     }
 
-    if (isSet) {
-      combinations.push({
-        type: 'DUPLICATE SETS',
-        cards: grpCards,
-        description: `DUPLICATE SETS (${grpCards.length} cards)`,
-      });
-      continue;
-    }
-
+    // Sequence
     if (isSeq) {
-      // Sequence: under final hand scoring rules, a continuous same-suit sequence (including
-      // pure sequences and continuous same-suit Joker-Rummy sequences) qualifies as RUMMY or SECONDS;
-      // sequences containing printed Jokers or cross-suit wild Jokers are SECONDS.
-      const isRummySeq = isRummy(grpCards, wildJokerCard);
+      const isRummySeq = isRummy(
+        grpCards,
+        wildJokerCard
+      );
+
       if (isRummySeq) {
-        const alreadyHasRummy = combinations.some((c) => c.type === 'RUMMY');
-        const finalType: CombinationType = alreadyHasRummy ? 'SECONDS' : 'RUMMY';
+        const alreadyHasRummy = combinations.some(
+          (c) => c.type === 'RUMMY'
+        );
+
+        const finalType: CombinationType =
+          alreadyHasRummy ? 'SECONDS' : 'RUMMY';
+
         combinations.push({
           type: finalType,
           cards: grpCards,
           description: `${finalType} (${grpCards.length} cards)`,
         });
       } else {
-        // Contains wild or printed joker -> valid sequence classified as SECONDS
         combinations.push({
           type: 'SECONDS',
           cards: grpCards,
           description: `SECONDS (${grpCards.length} cards)`,
         });
       }
+
+      continue;
+    }
+
+    // Duplicate set
+    if (isSet) {
+      combinations.push({
+        type: 'DUPLICATE SETS',
+        cards: grpCards,
+        description: `DUPLICATE SETS (${grpCards.length} cards)`,
+      });
+
+      continue;
     }
   }
 
   // 3. Determine RUMMY and SECONDS status
-  const hasRummy = combinations.some((c) => c.type === 'RUMMY');
-  const rummyCount = combinations.filter((c) => c.type === 'RUMMY').length;
-  const hasSeconds =
-    combinations.some((c) => c.type === 'SECONDS') || rummyCount >= 2;
+  const hasRummy = combinations.some(
+    (c) => c.type === 'RUMMY'
+  );
 
-  // 4. Calculate round points according to Section 13:
-  // - If either requirement is missing: ROUND SCORE = exactly 80 points
-  // - If both requirements are present: sum of points of cards that are NOT part of a valid combination (max 80)
+  const rummyCount = combinations.filter(
+    (c) => c.type === 'RUMMY'
+  ).length;
+
+  const hasSeconds =
+    combinations.some((c) => c.type === 'SECONDS') ||
+    rummyCount >= 2;
+
+  // 4. Calculate round points
+  //
+  // If either RUMMY or SECONDS is missing:
+  // exactly 80 points.
+  //
+  // If both are present:
+  // score only ungrouped cards, maximum 80.
   let calculatedPoints = 80;
+
   if (hasRummy && hasSeconds) {
     const rawScore = ungroupedCards.reduce(
-      (sum, c) => sum + getCardPointValue(c, wildJokerCard),
+      (sum, c) =>
+        sum + getCardPointValue(c, wildJokerCard),
       0
     );
+
     calculatedPoints = Math.min(80, rawScore);
   }
 
