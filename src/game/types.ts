@@ -214,6 +214,7 @@ export interface GameRoomState {
   activePlayerIndex: number;
   currentTurnPlayerId: string | null;
   turnPhase: 'DRAW' | 'DISCARD'; // player must DRAW first, then DISCARD
+  turnStartedAt: number | null;
   drawPileCount: number;
   discardPile: Card[];
   wildJokerCard: Card | null; // null if HIDDEN until revealed!

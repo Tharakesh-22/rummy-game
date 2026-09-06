@@ -46,6 +46,7 @@ interface ServerRoom {
   players: Player[];
   activePlayerIndex: number;
   turnPhase: 'DRAW' | 'DISCARD';
+  turnStartedAt: number;
   drawPile: Card[];
   discardPile: Card[];
   secretWildJoker: Card; // Authoritative Wild Joker on server
@@ -113,6 +114,7 @@ export class RoomManager {
       players: [hostPlayer],
       activePlayerIndex: 0,
       turnPhase: 'DRAW',
+      turnStartedAt: Date.now(),
       drawPile: [],
       discardPile: [],
       secretWildJoker: {
@@ -485,6 +487,7 @@ export class RoomManager {
     const openingIndex = room.players.findIndex((p) => p.id === room.openingPlayerId);
     room.activePlayerIndex = openingIndex !== -1 ? openingIndex : 0;
     room.turnPhase = 'DRAW';
+    room.turnStartedAt = Date.now();
 
     // Initialize round-specific Hidden Joker state
     room.hiddenJokerState = {
@@ -1922,17 +1925,29 @@ if (!validation.valid || !validation.cards) {
     }
 
     room.turnPhase = 'DRAW';
-    for (const p of room.players) {
-      p.hasDrawn = false;
-      if (room.hiddenJokerState?.players[p.id]) {
-        const pStatus = room.hiddenJokerState.players[p.id];
-        pStatus.hasDrawnThisTurn = false;
-        // Authoritative re-evaluation of canDrawFromOpenPile
-        pStatus.canDrawFromOpenPile =
-          pStatus.rummyRevealed ||
-          (p.id === room.openingPlayerId && pStatus.openingTurnOpenPilePrivilegeUsed !== true);
-      }
-    }
+
+// Reset the turn stopwatch for the NEW active player.
+// This is only an informational timer.
+// There is NO time limit and NO automatic action.
+room.turnStartedAt = Date.now();
+
+for (const p of room.players) {
+  p.hasDrawn = false;
+
+  if (room.hiddenJokerState?.players[p.id]) {
+    const pStatus = room.hiddenJokerState.players[p.id];
+
+    pStatus.hasDrawnThisTurn = false;
+
+    // Authoritative re-evaluation of canDrawFromOpenPile
+    pStatus.canDrawFromOpenPile =
+      pStatus.rummyRevealed ||
+      (
+        p.id === room.openingPlayerId &&
+        pStatus.openingTurnOpenPilePrivilegeUsed !== true
+      );
+  }
+}
   }
 
   private checkTriggerBotTurn(room: ServerRoom) {
@@ -2092,6 +2107,7 @@ if (!validation.valid || !validation.cards) {
       activePlayerIndex: room.activePlayerIndex,
       currentTurnPlayerId: activePlayer ? activePlayer.id : null,
       turnPhase: room.turnPhase,
+      turnStartedAt: room.turnStartedAt,
       drawPileCount: room.drawPile.length,
       discardPile: room.discardPile,
       wildJokerCard: visibleWildJoker,
