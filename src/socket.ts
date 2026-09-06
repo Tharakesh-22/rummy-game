@@ -17,11 +17,15 @@ export function getSocket(): Socket {
 }
 
 export function getOrCreatePlayerId(): string {
-  let id = localStorage.getItem('rummy_player_id');
+  // Use sessionStorage so every browser tab gets its own player identity.
+  // The ID survives refreshes in the same tab, but a new tab gets a new ID.
+  let id = sessionStorage.getItem('rummy_player_id');
+
   if (!id) {
     id = `p-${Date.now()}-${Math.random().toString(36).substring(2, 9)}`;
-    localStorage.setItem('rummy_player_id', id);
+    sessionStorage.setItem('rummy_player_id', id);
   }
+
   return id;
 }
 

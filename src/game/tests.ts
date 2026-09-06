@@ -55,6 +55,78 @@ export function runAutomatedTests(): TestCaseResult[] {
   const rummy3 = [card('D', '2'), card('D', '3'), card('D', '4'), card('D', '5'), card('D', '6')];
   record('RUMMY', '2♦ 3♦ 4♦ 5♦ 6♦ is valid RUMMY', isRummy(rummy3, card('S', 'K')));
 
+    // A physical card remains RUMMY when its actual rank/suit forms
+  // a natural sequence, even if that card is the current Wild Joker.
+  const wild5H = card('H', '5', 'wild-5h');
+
+  const naturalSequenceContainingWild = [
+    card('H', '4'),
+    wild5H,
+    card('H', '6'),
+  ];
+
+  record(
+    'RUMMY',
+    '4♥ 5♥(Wild) 6♥ is RUMMY because the actual cards form a natural sequence',
+    isRummy(naturalSequenceContainingWild, wild5H)
+  );
+
+  record(
+    'RUMMY',
+    '4♥ 5♥(Wild) 6♥ is classified as RUMMY',
+    classifyCombination(
+      naturalSequenceContainingWild,
+      wild5H
+    ) === 'RUMMY'
+  );
+
+  // A Joker-assisted sequence where the physical cards do not themselves
+  // form the complete natural sequence is SECONDS.
+  const secondsWithWild = [
+    card('H', '6'),
+    card('H', '7'),
+    wild5H,
+  ];
+
+  record(
+    'SECONDS',
+    '6♥ 7♥ + Wild Joker is SECONDS when Joker substitution is required',
+    isSeconds(secondsWithWild, wild5H)
+  );
+
+  record(
+    'SECONDS',
+    '6♥ 7♥ + Wild Joker is classified as SECONDS',
+    classifyCombination(
+      secondsWithWild,
+      wild5H
+    ) === 'SECONDS'
+  );
+
+    const twoWildSeconds = [
+    card('H', '6'),
+    wild5H,
+    card('S', '5', 'wild-5h-copy'),
+  ];
+
+  record(
+    'SECONDS',
+    'A natural card with two Joker-type cards can form SECONDS',
+    isSeconds(twoWildSeconds, wild5H)
+  );
+
+  const kingTwoWildSeconds = [
+    card('H', 'K'),
+    wild5H,
+    card('S', '5', 'wild-5h-copy-2'),
+  ];
+
+  record(
+    'SECONDS',
+    'K♥ + two Wild Jokers is valid SECONDS',
+    isSeconds(kingTwoWildSeconds, wild5H)
+  );
+
   // 2. Invalid RUMMY
   const nonConsec = [card('H', '3'), card('H', '5'), card('H', '6')];
   record('RUMMY', '3♥ 5♥ 6♥ is INVALID (non-consecutive)', !isRummy(nonConsec, wild2D));

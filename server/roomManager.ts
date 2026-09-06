@@ -14,7 +14,11 @@ import {
   FinalReviewPlayerDecision,
   RoundScoreRecord,
 } from '../src/game/types';
-import { dealCards, getDeckCountForPlayerCount } from '../src/game/deck';
+import {
+  dealCards,
+  getDeckCountForPlayerCount,
+  shuffleDeck,
+} from '../src/game/deck';
 import { evaluate13CardHand } from '../src/game/handEvaluator';
 import { classifyCombination } from '../src/game/combinationValidator';
 import {
@@ -630,15 +634,33 @@ export class RoomManager {
     let completedRummyViaOpenCard: Card[] | null = null;
 
     if (pile === 'closed') {
-      if (room.drawPile.length === 0) {
-        // Recycle discard pile (leaving top card) if draw pile is empty
-        if (room.discardPile.length <= 1) {
-          return { success: false, error: 'No cards available to draw' };
-        }
-        const topDiscard = room.discardPile.pop()!;
-        room.drawPile = room.discardPile.reverse();
-        room.discardPile = [topDiscard];
-      }
+if (room.drawPile.length === 0) {
+  // The closed pile is empty.
+  // Preserve the current top discard card and recycle all
+  // remaining discard cards into a freshly shuffled draw pile.
+
+  if (room.discardPile.length <= 1) {
+    return {
+      success: false,
+      error: 'No cards available to draw',
+    };
+  }
+
+  // The last card is always the current visible discard card.
+  const topDiscard = room.discardPile[room.discardPile.length - 1];
+
+  // Everything before the top discard is eligible for recycling.
+  const cardsToRecycle = room.discardPile.slice(
+    0,
+    room.discardPile.length - 1
+  );
+
+  // Shuffle the recycled cards before rebuilding the closed pile.
+  room.drawPile = shuffleDeck(cardsToRecycle);
+
+  // Keep the original top discard card untouched and visible.
+  room.discardPile = [topDiscard];
+}
       drawnCard = room.drawPile.pop();
     } else {
       if (room.discardPile.length === 0) {
@@ -1083,17 +1105,29 @@ export class RoomManager {
         } else {
           room.awaitingFinalReview = true;
           room.finalReviewState = {
-            declarerId: currentPlayer.id,
-            declarerName: currentPlayer.name,
-            closingCard: finishCard,
-            declarerGroups: winnerCardGroups,
-            currentReviewPlayerId: remainingActivePlayers[0].id,
-            pendingPlayerIds: remainingActivePlayers.map((p) => p.id),
-            completedPlayerIds: [currentPlayer.id],
-            playerDecisions: {
-              [currentPlayer.id]: declarerDecision,
-            },
-          };
+  declarerId: currentPlayer.id,
+  declarerName: currentPlayer.name,
+  closingCard: finishCard,
+
+  declarerGroups: winnerCardGroups,
+
+  // Keep the old field for compatibility.
+  currentReviewPlayerId:
+    remainingActivePlayers.length > 0
+      ? remainingActivePlayers[0].id
+      : null,
+
+  // ALL remaining active players may review simultaneously.
+  reviewingPlayerIds: remainingActivePlayers.map((p) => p.id),
+
+  pendingPlayerIds: remainingActivePlayers.map((p) => p.id),
+
+  completedPlayerIds: [currentPlayer.id],
+
+  playerDecisions: {
+    [currentPlayer.id]: declarerDecision,
+  },
+};
           this.processReviewQueue(room);
         }
 
@@ -1193,119 +1227,225 @@ export class RoomManager {
     }
   }
 
-  private processReviewQueue(room: ServerRoom) {
-    if (!room.finalReviewState) return;
+private processReviewQueue(room: ServerRoom) {
+  if (!room.finalReviewState) return;
 
-    while (room.finalReviewState.currentReviewPlayerId) {
-      const currentId = room.finalReviewState.currentReviewPlayerId;
-      const player = room.players.find((p) => p.id === currentId);
+  const reviewState = room.finalReviewState;
 
-      if (
-  !player ||
-  player.status !== 'ACTIVE' ||
-  player.hasDroppedThisRound ||
-  (!player.isBot && !player.connected)
-) {
-        room.finalReviewState.playerDecisions[currentId] = {
-          playerId: currentId,
-          playerName: player?.name || currentId,
+  // Process bots immediately because they do not need a UI interaction.
+  for (const playerId of reviewState.reviewingPlayerIds) {
+    const player = room.players.find((p) => p.id === playerId);
+
+    if (!player) {
+      reviewState.playerDecisions[playerId] = {
+        playerId,
+        playerName: playerId,
+        canGroup: false,
+        submittedGroups: [],
+        ungroupedCards: [],
+        combinations: [],
+        hasRummy: false,
+        hasSeconds: false,
+        calculatedPoints: 80,
+        reason: 'Player not found — 80 points',
+        status: 'DECLINED',
+      };
+
+      if (!reviewState.completedPlayerIds.includes(playerId)) {
+        reviewState.completedPlayerIds.push(playerId);
+      }
+
+      continue;
+    }
+
+    // Disconnected/inactive players are automatically assigned 80 points.
+    if (
+      player.status !== 'ACTIVE' ||
+      (!player.isBot && !player.connected)
+    ) {
+      reviewState.playerDecisions[playerId] = {
+        playerId,
+        playerName: player.name,
+        canGroup: false,
+        submittedGroups: [],
+        ungroupedCards: [...player.cards],
+        combinations: [],
+        hasRummy: false,
+        hasSeconds: false,
+        calculatedPoints: 80,
+        reason: player.connected
+          ? 'Inactive player — 80 points'
+          : 'Disconnected — 80 points',
+        status: 'DECLINED',
+      };
+
+      if (!room.finalHandSubmissions) {
+        room.finalHandSubmissions = new Map();
+      }
+
+      room.finalHandSubmissions.set(playerId, {
+        groups: [],
+        ungroupedCardIds: player.cards.map((c) => c.id),
+        couldNotGroup: true,
+      });
+
+      if (!reviewState.completedPlayerIds.includes(playerId)) {
+        reviewState.completedPlayerIds.push(playerId);
+      }
+
+      continue;
+    }
+
+    // Bots can be evaluated immediately.
+    if (player.isBot) {
+      const evalRes = evaluate13CardHand(
+        player.cards,
+        room.secretWildJoker
+      );
+
+      if (evalRes.hasRummy && evalRes.hasSeconds) {
+        const botGroups = evalRes.combinations.map((c) => c.cards);
+
+        const ungrouped = evalRes.ungroupedCards;
+
+        const score = ungrouped.reduce(
+          (sum, c) =>
+            sum + getCardPointValue(c, room.secretWildJoker),
+          0
+        );
+
+        reviewState.playerDecisions[player.id] = {
+          playerId: player.id,
+          playerName: player.name,
+          canGroup: true,
+          submittedGroups: botGroups,
+          ungroupedCards: ungrouped,
+          combinations: evalRes.combinations,
+          hasRummy: true,
+          hasSeconds: true,
+          calculatedPoints: score,
+          reason:
+            score === 0
+              ? 'All cards validly grouped (0 pts)'
+              : `Valid grouping (${score} pts)`,
+          status: 'SUBMITTED',
+        };
+
+        if (!room.finalHandSubmissions) {
+          room.finalHandSubmissions = new Map();
+        }
+
+        room.finalHandSubmissions.set(player.id, {
+          groups: botGroups,
+          ungroupedCardIds: ungrouped.map((c) => c.id),
+        });
+      } else {
+        reviewState.playerDecisions[player.id] = {
+          playerId: player.id,
+          playerName: player.name,
           canGroup: false,
           submittedGroups: [],
-          ungroupedCards: player?.cards ? [...player.cards] : [],
+          ungroupedCards: [...player.cards],
           combinations: [],
           hasRummy: false,
           hasSeconds: false,
           calculatedPoints: 80,
-          reason: player && !player.connected ? 'Disconnected — 80 points' : 'Inactive player — 80 points',
+          reason: 'Could not group — 80 points',
           status: 'DECLINED',
         };
-        if (!room.finalHandSubmissions) room.finalHandSubmissions = new Map();
-        room.finalHandSubmissions.set(currentId, {
+
+        if (!room.finalHandSubmissions) {
+          room.finalHandSubmissions = new Map();
+        }
+
+        room.finalHandSubmissions.set(player.id, {
           groups: [],
-          ungroupedCardIds: player?.cards ? player.cards.map((c) => c.id) : [],
+          ungroupedCardIds: player.cards.map((c) => c.id),
           couldNotGroup: true,
         });
-        this.advanceReviewQueue(room);
-        continue;
       }
 
-      if (player.isBot) {
-        const evalRes = evaluate13CardHand(player.cards, room.secretWildJoker);
-        if (evalRes.hasRummy && evalRes.hasSeconds) {
-          const botGroups = evalRes.combinations.map((c) => c.cards);
-          const ungrouped = evalRes.ungroupedCards;
-          const score = ungrouped.reduce(
-            (sum, c) => sum + getCardPointValue(c, room.secretWildJoker),
-            0
-          );
-          room.finalReviewState.playerDecisions[player.id] = {
-            playerId: player.id,
-            playerName: player.name,
-            canGroup: true,
-            submittedGroups: botGroups,
-            ungroupedCards: ungrouped,
-            combinations: evalRes.combinations,
-            hasRummy: true,
-            hasSeconds: true,
-            calculatedPoints: score,
-            reason: score === 0 ? 'All cards validly grouped (0 pts)' : `Valid grouping (${score} pts)`,
-            status: 'SUBMITTED',
-          };
-          if (!room.finalHandSubmissions) room.finalHandSubmissions = new Map();
-          room.finalHandSubmissions.set(player.id, {
-            groups: botGroups,
-            ungroupedCardIds: ungrouped.map((c) => c.id),
-          });
-        } else {
-          room.finalReviewState.playerDecisions[player.id] = {
-            playerId: player.id,
-            playerName: player.name,
-            canGroup: false,
-            submittedGroups: [],
-            ungroupedCards: [...player.cards],
-            combinations: [],
-            hasRummy: false,
-            hasSeconds: false,
-            calculatedPoints: 80,
-            reason: 'Could not group — 80 points',
-            status: 'DECLINED',
-          };
-          if (!room.finalHandSubmissions) room.finalHandSubmissions = new Map();
-          room.finalHandSubmissions.set(player.id, {
-            groups: [],
-            ungroupedCardIds: player.cards.map((c) => c.id),
-            couldNotGroup: true,
-          });
-        }
-        this.advanceReviewQueue(room);
-      } else {
-        // Human player must submit or decline via UI prompt
-        break;
+      if (!reviewState.completedPlayerIds.includes(player.id)) {
+        reviewState.completedPlayerIds.push(player.id);
       }
     }
   }
 
-  private advanceReviewQueue(room: ServerRoom) {
-    if (!room.finalReviewState) return;
+  // Every remaining HUMAN player is allowed to review simultaneously.
+  // Do not advance currentReviewPlayerId one player at a time.
+  const humanReviewers = reviewState.reviewingPlayerIds.filter(
+    (playerId) => {
+      const player = room.players.find((p) => p.id === playerId);
 
-    const currentId = room.finalReviewState.currentReviewPlayerId;
-    if (currentId && !room.finalReviewState.completedPlayerIds.includes(currentId)) {
-      room.finalReviewState.completedPlayerIds.push(currentId);
+      return (
+        player &&
+        player.status === 'ACTIVE' &&
+        !player.isBot &&
+        player.connected &&
+        !reviewState.completedPlayerIds.includes(playerId)
+      );
     }
+  );
 
-    const pending = room.finalReviewState.pendingPlayerIds.filter(
-      (id) => !room.finalReviewState!.completedPlayerIds.includes(id)
+  if (humanReviewers.length > 0) {
+    // Keep this populated for compatibility with the existing UI.
+    reviewState.currentReviewPlayerId = humanReviewers[0];
+  } else {
+    reviewState.currentReviewPlayerId = null;
+  }
+
+  // If all players have completed their review, score immediately.
+  const allCompleted = reviewState.reviewingPlayerIds.every(
+    (playerId) =>
+      reviewState.completedPlayerIds.includes(playerId)
+  );
+
+  if (allCompleted) {
+    const declarerId = reviewState.declarerId;
+    const closingCard = reviewState.closingCard;
+
+    reviewState.currentReviewPlayerId = null;
+
+    this.finalizeRoundScoring(
+      room,
+      declarerId,
+      closingCard
     );
-
-    if (pending.length > 0) {
-      room.finalReviewState.currentReviewPlayerId = pending[0];
-    } else {
-      room.finalReviewState.currentReviewPlayerId = null;
-      const declarerId = room.finalReviewState.declarerId;
-      const closingCard = room.finalReviewState.closingCard;
-      this.finalizeRoundScoring(room, declarerId, closingCard);
-    }
   }
+}
+
+private advanceReviewQueue(room: ServerRoom) {
+  if (!room.finalReviewState) return;
+
+  const reviewState = room.finalReviewState;
+
+  const completed = new Set(
+    reviewState.completedPlayerIds
+  );
+
+  const remaining = reviewState.reviewingPlayerIds.filter(
+    (playerId) => !completed.has(playerId)
+  );
+
+  if (remaining.length > 0) {
+    // Several players may still be reviewing simultaneously.
+    reviewState.currentReviewPlayerId = remaining[0];
+
+    return;
+  }
+
+  // Everybody has completed the final review.
+  reviewState.currentReviewPlayerId = null;
+
+  const declarerId = reviewState.declarerId;
+  const closingCard = reviewState.closingCard;
+
+  this.finalizeRoundScoring(
+    room,
+    declarerId,
+    closingCard
+  );
+}
 
   private finalizeRoundScoring(room: ServerRoom, winnerId: string, closingCard?: Card) {
     // A round may reach finalization through more than one server lifecycle path
@@ -1408,10 +1548,18 @@ export class RoomManager {
       return { success: false, error: 'No active final review session' };
     }
 
-    if (room.finalReviewState.currentReviewPlayerId !== playerId) {
-      return { success: false, error: 'Not your turn to review hand' };
-    }
+const reviewState = room.finalReviewState;
 
+const isAllowedReviewer =
+  reviewState.reviewingPlayerIds.includes(playerId) &&
+  !reviewState.completedPlayerIds.includes(playerId);
+
+if (!isAllowedReviewer) {
+  return {
+    success: false,
+    error: 'You are not currently allowed to submit your final review.',
+  };
+}
     if (!room.finalHandSubmissions) {
       room.finalHandSubmissions = new Map();
     }

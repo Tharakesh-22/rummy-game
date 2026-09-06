@@ -27,6 +27,10 @@ interface FinalReviewModalProps {
   wildJokerCard: Card | null;
   myCards: Card[];
   myGroups?: Card[][];
+  players: {
+    id: string;
+    name: string;
+  }[];
 }
 
 export const FinalReviewModal: React.FC<FinalReviewModalProps> = ({
@@ -36,8 +40,11 @@ export const FinalReviewModal: React.FC<FinalReviewModalProps> = ({
   wildJokerCard,
   myCards,
   myGroups,
+  players,
 }) => {
-  const isMyTurnToReview = finalReviewState.currentReviewPlayerId === myPlayerId;
+  const isMyTurnToReview =
+  finalReviewState.reviewingPlayerIds?.includes(myPlayerId) === true &&
+  !finalReviewState.completedPlayerIds.includes(myPlayerId);
   const currentPlayerDecision = finalReviewState.playerDecisions[myPlayerId];
   const hasAlreadySubmitted = !!currentPlayerDecision && currentPlayerDecision.status !== 'PENDING';
 
@@ -516,7 +523,9 @@ export const FinalReviewModal: React.FC<FinalReviewModalProps> = ({
                 {/* Remaining players */}
                 {finalReviewState.pendingPlayerIds.map((pId) => {
                   const decision = finalReviewState.playerDecisions[pId];
-                  const isCurrent = finalReviewState.currentReviewPlayerId === pId;
+                  const isCurrent =
+  finalReviewState.reviewingPlayerIds?.includes(pId) === true &&
+  !finalReviewState.completedPlayerIds.includes(pId);
 
                   return (
                     <div
@@ -537,7 +546,7 @@ export const FinalReviewModal: React.FC<FinalReviewModalProps> = ({
                         )}
 
                         <span className="text-[#FAFBFB] truncate">
-                          {decision?.playerName || pId}
+                          {decision?.playerName || players.find((player) => player.id === pId)?.name || pId}
                         </span>
 
                         {pId === myPlayerId && (
@@ -546,7 +555,7 @@ export const FinalReviewModal: React.FC<FinalReviewModalProps> = ({
 
                         {isCurrent && (
                           <span className="text-[10px] bg-[#2E2405] text-[#D4AF37] px-1.5 py-0.5 rounded font-bold uppercase">
-                            Currently Deciding
+                            Reviewing
                           </span>
                         )}
                       </div>

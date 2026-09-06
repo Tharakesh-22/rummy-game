@@ -63,21 +63,32 @@ export default function App() {
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
-    const code = params.get('room');
+    const code = params.get('room')?.trim().toUpperCase() || '';
+
     if (code) {
-      setUrlRoomCode(code.toUpperCase());
+      setUrlRoomCode(code);
     }
 
     const socket = getSocket();
 
-    socket.on('connect', () => {
-      setIsConnected(true);
-      // Auto-reconnect if we were in a room
-      const currentCode = localStorage.getItem('rummy_current_room');
+    const reconnectToExistingRoom = () => {
+      // If a room code is present in the URL, this is a shared-room
+      // entry flow. Do NOT automatically reconnect to an old room.
+      if (code) {
+        return;
+      }
+
+      const currentCode = sessionStorage.getItem('rummy_current_room');
       const savedName = getStoredPlayerName();
+
       if (currentCode && savedName) {
         joinRoomViaSocket(currentCode, savedName, myPlayerId);
       }
+    };
+
+    socket.on('connect', () => {
+      setIsConnected(true);
+      reconnectToExistingRoom();
     });
 
     socket.on('disconnect', () => {
@@ -86,8 +97,11 @@ export default function App() {
 
     socket.on('room:state', (state: GameRoomState) => {
       setRoomState(state);
+
       setIsStartingNextRound(false);
-      localStorage.setItem('rummy_current_room', state.roomCode);
+
+      // Keep the current room only for this browser tab.
+      sessionStorage.setItem('rummy_current_room', state.roomCode);
 
       // Auto-close open pile rummy modal when draw phase ends or round shifts
       if (state.turnPhase === 'DISCARD' || state.phase !== 'PLAYING') {
@@ -112,6 +126,7 @@ export default function App() {
     socket.on('room:error', (data: { message: string }) => {
       setIsStartingNextRound(false);
       setErrorMessage(data.message);
+
       setTimeout(() => setErrorMessage(null), 4000);
     });
 
@@ -120,22 +135,30 @@ export default function App() {
       setIsOpenPileDrawing(false);
       setOpenPileRummyError(data.message);
       setErrorMessage(data.message);
+
       setTimeout(() => setErrorMessage(null), 4000);
     });
 
     socket.on('hiddenJoker:rummyRevealed', (event: RummyRevealEvent) => {
       const eventKey =
-        event.eventId || `${event.playerId}-${(event.rummyCardIds || []).join('-')}`;
+        event.eventId ||
+        `${event.playerId}-${(event.rummyCardIds || []).join('-')}`;
+
       if (dismissedRummyEventIdsRef.current.has(eventKey)) {
         return;
       }
+
       setRummyRevealEvent(event);
     });
 
-    socket.on('hiddenJoker:revealRejected', (data: { message: string }) => {
-      setErrorMessage(data.message);
-      setTimeout(() => setErrorMessage(null), 4000);
-    });
+    socket.on(
+      'hiddenJoker:revealRejected',
+      (data: { message: string }) => {
+        setErrorMessage(data.message);
+
+        setTimeout(() => setErrorMessage(null), 4000);
+      }
+    );
 
     return () => {
       socket.off('connect');
@@ -147,7 +170,6 @@ export default function App() {
       socket.off('hiddenJoker:revealRejected');
     };
   }, [myPlayerId]);
-
   // Track unread chat messages when chat panel is closed
   useEffect(() => {
     if (roomState?.chatMessages) {
@@ -239,11 +261,14 @@ export default function App() {
     setRummyRevealEvent(null);
   };
 
-  const handleLeaveRoom = () => {
-    localStorage.removeItem('rummy_current_room');
-    setRoomState(null);
-    window.location.href = window.location.pathname;
-  };
+const handleLeaveRoom = () => {
+  sessionStorage.removeItem('rummy_current_room');
+  sessionStorage.removeItem('rummy_player_id');
+
+  setRoomState(null);
+
+  window.location.href = window.location.pathname;
+};
 
   const myPlayer = roomState?.players.find((p) => p.id === myPlayerId);
   const isHost = myPlayer?.isHost ?? false;
@@ -329,15 +354,17 @@ turnsTakenThisRound={myPlayer.turnsTakenThisRound || 0}
       )}
 
       {/* Turn Order Mini-Game Modal */}
-      {roomState && roomState.phase === 'TURN_ORDER' && roomState.turnOrderSelection && (
-        <TurnOrderModal
-          selection={roomState.turnOrderSelection}
-          players={roomState.players}
-          myPlayerId={myPlayerId}
-          isHost={isHost}
-          onContinue={() => continueTurnOrderViaSocket(roomState.roomCode, myPlayerId)}
-        />
-      )}
+{roomState &&
+  roomState.phase === 'TURN_ORDER' &&
+  roomState.turnOrderSelection && (
+    <TurnOrderModal
+      turnOrderResult={roomState.turnOrderSelection}
+      isHost={isHost}
+      onContinue={() =>
+        continueTurnOrderViaSocket(roomState.roomCode, myPlayerId)
+      }
+    />
+  )}
 
       {/* Rummy Reveal Wild Joker Celebration Modal */}
       {rummyRevealEvent && (
@@ -372,6 +399,7 @@ turnsTakenThisRound={myPlayer.turnsTakenThisRound || 0}
             wildJokerCard={roomState.wildJokerCard}
             myCards={myPlayer.cards}
             myGroups={myPlayer.groups}
+            players={roomState.players}
           />
         )}
 

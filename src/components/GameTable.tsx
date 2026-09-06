@@ -61,6 +61,16 @@ export const GameTable: React.FC<GameTableProps> = ({
   const isRoundOver = roomState.phase === 'ROUND_END' || roomState.phase === 'MATCH_OVER';
   const canDraw = !isRoundOver && isMyTurn && roomState.turnPhase === 'DRAW';
   const isHost = me?.isHost ?? false;
+    // Arrange every player around the table with the current player
+  // always positioned at the bottom from their own perspective.
+  const tablePlayers = React.useMemo(() => {
+    if (!me) return roomState.players;
+
+    return [
+      me,
+      ...roomState.players.filter((player) => player.id !== myPlayerId),
+    ];
+  }, [roomState.players, me, myPlayerId]);
 
   const topDiscard =
     roomState.discardPile.length > 0
@@ -187,75 +197,182 @@ export const GameTable: React.FC<GameTableProps> = ({
       </header>
 
       {/* Opponent Players Ring (Smooth horizontal scroll on mobile) */}
-      <div className="px-2 sm:px-4 py-1.5 sm:py-2 flex items-center justify-center gap-2 overflow-x-auto z-10 scrollbar-none touch-pan-x">
-        {otherPlayers.map((player) => {
-          const isPlayerTurn = !isRoundOver && roomState.currentTurnPlayerId === player.id;
-          const isEliminated = player.status === 'ELIMINATED';
-
-          return (
-            <div
-              key={player.id}
-              className={`flex-shrink-0 flex flex-col items-center p-1.5 sm:p-2 rounded-xl border transition-all duration-200 min-w-[84px] sm:min-w-[105px] ${
-                isPlayerTurn
-                  ? 'bg-[#1D170A] border-[#D4AF37] shadow-lg shadow-[#D4AF37]/20 scale-105'
-                  : 'bg-[#0E1512]/90 border-[#1A2620] text-[#DCE2DF]'
-              } ${isEliminated ? 'opacity-40 grayscale' : ''}`}
-            >
-              <div className="relative">
-                <div
-                  className={`w-8 h-8 sm:w-10 sm:h-10 rounded-full flex items-center justify-center font-bold text-xs sm:text-sm ${
-                    player.isBot
-                      ? 'bg-[#1A2338] text-[#8EA7E9] border border-[#2C3A5E]'
-                      : 'bg-[#14261D] text-[#D4AF37] border border-[#D4AF37]/40'
-                  }`}
-                >
-                  {player.name.substring(0, 2).toUpperCase()}
-                </div>
-
-                {!player.connected && (
-                  <span className="absolute -bottom-1 -right-1 px-1 py-0.2 bg-[#B91C1C] text-white text-[8px] font-bold rounded">
-                    DC
-                  </span>
-                )}
-              </div>
-
-              <span className="text-[11px] sm:text-xs font-semibold mt-1 truncate max-w-[75px] sm:max-w-[90px]">
-                {player.name}
-              </span>
-
-              <div className="flex items-center gap-1 text-[9px] sm:text-[10px] text-[#8FA399] mt-0.5">
-                <span>{player.cardCount} cards</span>
-                <span>•</span>
-                <span className="font-mono text-[#D4AF37]">{player.totalPoints} pts</span>
-              </div>
-
-              {isPlayerTurn && (
-                <span className="text-[8px] sm:text-[9px] font-extrabold uppercase text-[#D4AF37] mt-0.5 animate-pulse">
-                  Taking Turn...
-                </span>
-              )}
-
-              {roomState.hiddenJokerState?.players?.[player.id]?.rummyRevealed && (
-                <span className="text-[8px] px-1.5 py-0.2 bg-[#14281E] border border-[#2D6A4F] text-[#74C69D] font-extrabold rounded-full mt-0.5 shadow">
-                  RUMMY
-                </span>
-              )}
-
-              {isEliminated && (
-                <span className="text-[8px] sm:text-[9px] font-extrabold uppercase text-[#E05252] mt-0.5 flex items-center gap-0.5">
-                  <Skull className="w-2.5 h-2.5" />
-                  OUT
-                </span>
-              )}
-            </div>
-          );
-        })}
-      </div>
 
       {/* Center Table Surface (Virtual Felt) */}
       <div className="flex-1 flex flex-col items-center justify-center px-2 sm:px-4 py-1 sm:py-2 relative overflow-y-auto">
         {/* Table Felt Surface */}
-        <div className="w-full max-w-2xl bg-gradient-to-b from-[#11241C] via-[#0E1C16] to-[#0A1410] border-2 border-[#263D31] ring-1 ring-[#D4AF37]/20 rounded-2xl sm:rounded-3xl p-3 sm:p-5 shadow-2xl relative flex flex-col items-center justify-center shadow-black/80">
+        <div className="w-full max-w-3xl min-h-[500px] sm:min-h-[570px] bg-gradient-to-b from-[#11241C] via-[#0E1C16] to-[#0A1410] border-2 border-[#263D31] ring-1 ring-[#D4AF37]/20 rounded-2xl sm:rounded-3xl p-3 sm:p-5 shadow-2xl relative flex flex-col items-center justify-center shadow-black/80 overflow-visible">
+                    {/* Players Around The Table */}
+          <div className="absolute inset-0 pointer-events-none">
+            {tablePlayers.map((player, index) => {
+              const totalPlayers = tablePlayers.length;
+
+              // Player 0 = current player = bottom.
+              // Remaining players are distributed evenly around the table.
+              const angle =
+                90 + (360 / totalPlayers) * index;
+
+              const radians = (angle * Math.PI) / 180;
+
+              // Elliptical positioning keeps players away from the
+              // center card area while remaining responsive.
+              const left = 50 + Math.cos(radians) * 42;
+              const top = 50 + Math.sin(radians) * 39;
+
+              const isMe = player.id === myPlayerId;
+              const isPlayerTurn =
+                !isRoundOver &&
+                roomState.currentTurnPlayerId === player.id;
+
+              const isDropped =
+                player.hasDroppedThisRound === true;
+
+              const isEliminated =
+                player.status === 'ELIMINATED';
+
+              let statusText = 'WAITING';
+              let statusClass = 'text-[#8FA399]';
+
+              if (isEliminated) {
+                statusText = 'ELIMINATED';
+                statusClass = 'text-[#E05252]';
+              } else if (isDropped) {
+                statusText = 'DROPPED';
+                statusClass = 'text-[#E07A7A]';
+              } else if (!player.connected) {
+                statusText = 'DISCONNECTED';
+                statusClass = 'text-[#E07A7A]';
+              } else if (isPlayerTurn) {
+                statusText = 'PLAYING';
+                statusClass = 'text-[#D4AF37]';
+              } else if (isRoundOver) {
+                statusText = 'ROUND END';
+                statusClass = 'text-[#74C69D]';
+              } else {
+                statusText = 'WAITING';
+                statusClass = 'text-[#8FA399]';
+              }
+
+              const hiddenState =
+                roomState.hiddenJokerState?.players?.[player.id];
+
+              const hasSeenWildJoker =
+                hiddenState?.hasViewedHiddenJokerThisRound === true ||
+                hiddenState?.wildJokerRevealedToPlayer === true;
+
+              return (
+                <div
+                  key={player.id}
+                  className="absolute pointer-events-auto"
+                  style={{
+                    left: `${left}%`,
+                    top: `${top}%`,
+                    transform: 'translate(-50%, -50%)',
+                    zIndex: isPlayerTurn ? 30 : 20,
+                  }}
+                >
+                  <div
+                    className={`flex flex-col items-center transition-all duration-300 ${
+                      isEliminated
+                        ? 'opacity-45 grayscale'
+                        : ''
+                    }`}
+                  >
+                    {/* Avatar Circle */}
+                    <div
+                      className={`relative flex items-center justify-center rounded-full border-2 shadow-xl ${
+                        isPlayerTurn
+                          ? 'w-16 h-16 sm:w-20 sm:h-20 bg-[#2B2008] border-[#D4AF37] shadow-[#D4AF37]/30 scale-110'
+                          : isMe
+                          ? 'w-14 h-14 sm:w-18 sm:h-18 bg-[#14261D] border-[#52B788] shadow-[#52B788]/20'
+                          : 'w-14 h-14 sm:w-18 sm:h-18 bg-[#101915] border-[#40564B] shadow-black/50'
+                      }`}
+                    >
+                      <span
+                        className={`font-black text-xs sm:text-sm ${
+                          player.isBot
+                            ? 'text-[#8EA7E9]'
+                            : isMe
+                            ? 'text-[#52B788]'
+                            : 'text-[#D4AF37]'
+                        }`}
+                      >
+                        {player.name.substring(0, 2).toUpperCase()}
+                      </span>
+
+                      {isPlayerTurn && (
+                        <span className="absolute -inset-1 rounded-full border-2 border-[#D4AF37] animate-ping opacity-30" />
+                      )}
+
+                      {!player.connected && (
+                        <span className="absolute -bottom-1 -right-1 px-1.5 py-0.5 bg-[#B91C1C] text-white text-[7px] font-black rounded-full border border-[#0A0F0D]">
+                          DC
+                        </span>
+                      )}
+                    </div>
+
+                    {/* Player Information */}
+                    <div
+                      className={`mt-1.5 min-w-[82px] sm:min-w-[105px] max-w-[125px] px-2 py-1.5 rounded-xl border bg-[#080D0B]/95 backdrop-blur-sm text-center shadow-lg ${
+                        isPlayerTurn
+                          ? 'border-[#D4AF37]/80 shadow-[#D4AF37]/15'
+                          : isMe
+                          ? 'border-[#52B788]/50'
+                          : 'border-[#263D31]'
+                      }`}
+                    >
+                      <div className="flex items-center justify-center gap-1">
+                        <span className="text-[9px] sm:text-[11px] font-black text-[#FAFBFB] truncate">
+                          {player.name}
+                        </span>
+
+                        {isMe && (
+                          <span className="text-[7px] sm:text-[8px] font-black text-[#52B788]">
+                            YOU
+                          </span>
+                        )}
+                      </div>
+
+                      <div
+                        className={`text-[8px] sm:text-[9px] font-black uppercase tracking-wide ${statusClass}`}
+                      >
+                        {isPlayerTurn ? '▶ YOUR TURN' : statusText}
+                      </div>
+
+                      <div className="text-[7px] sm:text-[8px] text-[#718179] mt-0.5">
+                        {player.cardCount} cards • {player.totalPoints} pts
+                      </div>
+
+                      {roomState.settings.jokerMode === 'HIDDEN' && (
+                        <div
+                          className={`text-[7px] sm:text-[8px] font-bold mt-0.5 ${
+                            hasSeenWildJoker
+                              ? 'text-[#74C69D]'
+                              : 'text-[#7A8A82]'
+                          }`}
+                        >
+                          Wild Joker:{' '}
+                          {hasSeenWildJoker ? 'SEEN' : 'NOT SEEN'}
+                        </div>
+                      )}
+
+                      {hiddenState?.rummyRevealed && (
+                        <div className="text-[7px] sm:text-[8px] text-[#74C69D] font-black mt-0.5">
+                          RUMMY REVEALED
+                        </div>
+                      )}
+
+                      {isDropped && (
+                        <div className="text-[7px] sm:text-[8px] text-[#E07A7A] font-black mt-0.5">
+                          DROP PENALTY APPLIES
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
           {/* Round Information & Status */}
           <div className="w-full flex items-center justify-between text-[11px] font-semibold text-[#8FA399] mb-2 px-1">
             <div className="flex items-center gap-2">

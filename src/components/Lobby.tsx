@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { GameRoomState, GameSettings, JokerMode } from '../game/types';
 import { getDeckCountForPlayerCount, createDeck } from '../game/deck';
 import {
@@ -44,8 +44,19 @@ export const Lobby: React.FC<LobbyProps> = ({
   const [playerName, setPlayerName] = useState(
     localStorage.getItem('rummy_player_name') || ''
   );
-  const [joinRoomCode, setJoinRoomCode] = useState(initialRoomCode);
+  const [joinRoomCode, setJoinRoomCode] = useState(
+    initialRoomCode.toUpperCase()
+  );
   const [copied, setCopied] = useState(false);
+
+  // Synchronize the Join form with a room code supplied through
+  // a shared URL such as ?room=ABC123.
+  useEffect(() => {
+    if (initialRoomCode) {
+      setJoinRoomCode(initialRoomCode.toUpperCase());
+      setActiveTab('join');
+    }
+  }, [initialRoomCode]);
 
   // Creation Settings
   const [maxPlayers, setMaxPlayers] = useState<number>(2);

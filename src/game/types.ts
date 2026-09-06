@@ -199,6 +199,7 @@ export interface FinalReviewState {
   closingCard: Card;
   declarerGroups: Card[][];
   currentReviewPlayerId: string | null;
+  reviewingPlayerIds: string[];
   pendingPlayerIds: string[];
   completedPlayerIds: string[];
   playerDecisions: Record<string, FinalReviewPlayerDecision>;
