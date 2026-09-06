@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
+import { createPortal } from 'react-dom';
 import { Card } from '../game/types';
 import { updatePlayerGroupsViaSocket } from '../socket';
 import { CardView } from './CardView';
@@ -38,8 +39,8 @@ interface HandViewProps {
   onDeclare: (initialClosingCardId?: string | null) => void;
   onRevealHiddenJoker?: (cardIds: string[]) => void;
   totalPoints: number;
-maxPointLimit: number;
-turnsTakenThisRound: number;
+  maxPointLimit: number;
+  turnsTakenThisRound: number;
 }
 
 export const HandView: React.FC<HandViewProps> = ({
@@ -64,18 +65,26 @@ export const HandView: React.FC<HandViewProps> = ({
 }) => {
   // Set of selected card IDs (supports multi-selection for touch screens)
   const [selectedCardIds, setSelectedCardIds] = useState<Set<string>>(new Set());
+
   // Groups of card IDs
   const [cardGroups, setCardGroups] = useState<string[][]>([]);
-    // Keep the player's current grouping synchronized with the server.
+
+  // Keep the player's current grouping synchronized with the server.
   useEffect(() => {
     if (cardGroups.length > 0 && cards.length > 0) {
       updatePlayerGroupsViaSocket(roomCode, playerId, cardGroups);
     }
   }, [cardGroups, roomCode, playerId, cards.length]);
+
   // User prompt / hint message for actions like Show Joker
   const [hintMessage, setHintMessage] = useState<string | null>(null);
+
   // Modal for selecting exactly 3 cards for natural Rummy reveal
   const [showSelectRummyModal, setShowSelectRummyModal] = useState(false);
+
+  // Modal for confirming Drop Round
+  const [showDropConfirmModal, setShowDropConfirmModal] = useState(false);
+
   // Track previous round number to reset groups when round changes
   const lastRoundRef = useRef<number>(roundNumber);
 
@@ -95,6 +104,7 @@ export const HandView: React.FC<HandViewProps> = ({
     if (lastRoundRef.current !== roundNumber) {
       lastRoundRef.current = roundNumber;
       setSelectedCardIds(new Set());
+
       if (cards.length > 0) {
         setCardGroups([cards.map((c) => c.id)]);
       } else {
@@ -116,9 +126,13 @@ export const HandView: React.FC<HandViewProps> = ({
     // Clear any selections that no longer exist
     setSelectedCardIds((prev) => {
       const next = new Set<string>();
+
       for (const id of prev) {
-        if (currentCardIds.has(id)) next.add(id);
+        if (currentCardIds.has(id)) {
+          next.add(id);
+        }
       }
+
       return next;
     });
 
@@ -128,7 +142,10 @@ export const HandView: React.FC<HandViewProps> = ({
       .filter((group) => group.length > 0);
 
     const assignedIds = new Set(updatedGroups.flat());
-    const unassignedIds = cards.filter((c) => !assignedIds.has(c.id)).map((c) => c.id);
+
+    const unassignedIds = cards
+      .filter((c) => !assignedIds.has(c.id))
+      .map((c) => c.id);
 
     if (updatedGroups.length === 0) {
       setCardGroups([unassignedIds]);
@@ -144,11 +161,13 @@ export const HandView: React.FC<HandViewProps> = ({
   const handleCardClick = (cardId: string) => {
     setSelectedCardIds((prev) => {
       const next = new Set(prev);
+
       if (next.has(cardId)) {
         next.delete(cardId);
       } else {
         next.add(cardId);
       }
+
       return next;
     });
   };
@@ -158,6 +177,7 @@ export const HandView: React.FC<HandViewProps> = ({
       setHintMessage(
         'You can only view/reveal the Wild Joker during your turn before drawing.'
       );
+
       setTimeout(() => setHintMessage(null), 5000);
       return;
     }
@@ -166,6 +186,7 @@ export const HandView: React.FC<HandViewProps> = ({
       setHintMessage(
         'You have already drawn a card this turn. You can only view/reveal the Wild Joker before drawing. Please wait for your next turn.'
       );
+
       setTimeout(() => setHintMessage(null), 5000);
       return;
     }
@@ -176,6 +197,7 @@ export const HandView: React.FC<HandViewProps> = ({
       if (onRevealHiddenJoker) {
         onRevealHiddenJoker([]);
       }
+
       return;
     }
 
@@ -194,6 +216,7 @@ export const HandView: React.FC<HandViewProps> = ({
     if (onRevealHiddenJoker) {
       onRevealHiddenJoker(cardIds);
     }
+
     setShowSelectRummyModal(false);
   };
 
@@ -203,19 +226,40 @@ export const HandView: React.FC<HandViewProps> = ({
 
   // Sort Hand by Suit
   const handleSortBySuit = () => {
-    const suitOrder = { S: 0, H: 1, C: 2, D: 3, JOKER: 4 };
+    const suitOrder = {
+      S: 0,
+      H: 1,
+      C: 2,
+      D: 3,
+      JOKER: 4,
+    };
+
     const sorted = [...cards].sort((a, b) => {
       const suitDiff = suitOrder[a.suit] - suitOrder[b.suit];
-      if (suitDiff !== 0) return suitDiff;
+
+      if (suitDiff !== 0) {
+        return suitDiff;
+      }
+
       return RANK_VALUE_MAP[a.rank] - RANK_VALUE_MAP[b.rank];
     });
 
-    const suitGroups: Record<string, string[]> = { S: [], H: [], C: [], D: [], JOKER: [] };
+    const suitGroups: Record<string, string[]> = {
+      S: [],
+      H: [],
+      C: [],
+      D: [],
+      JOKER: [],
+    };
+
     for (const c of sorted) {
       suitGroups[c.suit].push(c.id);
     }
 
-    const newGroups = Object.values(suitGroups).filter((g) => g.length > 0);
+    const newGroups = Object.values(suitGroups).filter(
+      (g) => g.length > 0
+    );
+
     setCardGroups(newGroups);
     setSelectedCardIds(new Set());
   };
@@ -223,22 +267,33 @@ export const HandView: React.FC<HandViewProps> = ({
   // Sort Hand by Rank
   const handleSortByRank = () => {
     const sorted = [...cards].sort((a, b) => {
-      const rankDiff = RANK_VALUE_MAP[a.rank] - RANK_VALUE_MAP[b.rank];
-      if (rankDiff !== 0) return rankDiff;
+      const rankDiff =
+        RANK_VALUE_MAP[a.rank] - RANK_VALUE_MAP[b.rank];
+
+      if (rankDiff !== 0) {
+        return rankDiff;
+      }
+
       return a.suit.localeCompare(b.suit);
     });
+
     setCardGroups([sorted.map((c) => c.id)]);
     setSelectedCardIds(new Set());
   };
 
   // Create Group from all selected cards (touch friendly multi-selection)
   const handleCreateGroupFromSelected = () => {
-    if (selectedCardIds.size === 0) return;
+    if (selectedCardIds.size === 0) {
+      return;
+    }
+
     const selectedArray = Array.from(selectedCardIds);
 
     // Remove selected cards from their existing groups
     const remainingGroups = cardGroups
-      .map((g) => g.filter((id) => !selectedCardIds.has(id)))
+      .map((g) =>
+        g.filter((id) => !selectedCardIds.has(id))
+      )
       .filter((g) => g.length > 0);
 
     // Add selected cards as their own new group
@@ -248,13 +303,19 @@ export const HandView: React.FC<HandViewProps> = ({
 
   // Ungroup selected cards or dissolve group
   const handleUngroupSelected = () => {
-    if (selectedCardIds.size === 0) return;
+    if (selectedCardIds.size === 0) {
+      return;
+    }
+
     // Flatten selected cards back into a single pool or append to last group
     const remainingGroups = cardGroups
-      .map((g) => g.filter((id) => !selectedCardIds.has(id)))
+      .map((g) =>
+        g.filter((id) => !selectedCardIds.has(id))
+      )
       .filter((g) => g.length > 0);
 
     const ungrouped = Array.from(selectedCardIds);
+
     if (remainingGroups.length === 0) {
       setCardGroups([ungrouped]);
     } else {
@@ -262,24 +323,35 @@ export const HandView: React.FC<HandViewProps> = ({
       remainingGroups[remainingGroups.length - 1].push(...ungrouped);
       setCardGroups(remainingGroups);
     }
+
     setSelectedCardIds(new Set());
   };
 
   // Move selected card(s) into a specific target group
   const handleMoveSelectedToGroup = (targetGroupIndex: number) => {
-    if (selectedCardIds.size === 0) return;
+    if (selectedCardIds.size === 0) {
+      return;
+    }
+
     const selectedArray = Array.from(selectedCardIds);
 
     const newGroups = cardGroups
       .map((group, idx) => {
         if (idx === targetGroupIndex) {
           const combined = [...group];
+
           for (const id of selectedArray) {
-            if (!combined.includes(id)) combined.push(id);
+            if (!combined.includes(id)) {
+              combined.push(id);
+            }
           }
+
           return combined;
         }
-        return group.filter((id) => !selectedCardIds.has(id));
+
+        return group.filter(
+          (id) => !selectedCardIds.has(id)
+        );
       })
       .filter((g) => g.length > 0);
 
@@ -289,41 +361,62 @@ export const HandView: React.FC<HandViewProps> = ({
 
   // Discard single card
   const handleDiscardClick = () => {
-    if (selectedCardIds.size !== 1) return;
-    const cardIdToDiscard = Array.from(selectedCardIds)[0];
+    if (selectedCardIds.size !== 1) {
+      return;
+    }
+
+    const cardIdToDiscard =
+      Array.from(selectedCardIds)[0];
+
     onDiscard(cardIdToDiscard);
     setSelectedCardIds(new Set());
   };
 
   // Declare Hand
   const handleDeclareClick = () => {
-    const singleSelected = selectedCardIds.size === 1 ? Array.from(selectedCardIds)[0] : null;
+    const singleSelected =
+      selectedCardIds.size === 1
+        ? Array.from(selectedCardIds)[0]
+        : null;
+
     onDeclare(singleSelected);
   };
 
-const handleDropClick = () => {
-  if (
-    !isMyTurn ||
-    turnPhase !== 'DRAW' ||
-    totalPoints >= maxPointLimit
-  ) {
-    return;
-  }
+  // Drop Round
+  const handleDropClick = () => {
+    if (!isMyTurn) {
+      return;
+    }
 
-  const penalty =
-    turnsTakenThisRound === 0 ? 20 : 40;
+    if (turnPhase !== 'DRAW') {
+      return;
+    }
 
-  const confirmed = window.confirm(
-    `Are you sure you want to drop this round?\n\nYou will receive ${penalty} points for this round and cannot play again until the next round.`
-  );
+    if (totalPoints >= maxPointLimit) {
+      return;
+    }
 
-  if (confirmed) {
+    // Open the in-game confirmation modal.
+    setShowDropConfirmModal(true);
+  };
+
+  // Confirm Drop Round
+  const handleConfirmDrop = () => {
+    setShowDropConfirmModal(false);
     onDrop();
-  }
-};
+  };
 
-const selectedCount = selectedCardIds.size;
-  const singleSelectedId = selectedCount === 1 ? Array.from(selectedCardIds)[0] : null;
+  // Cancel Drop Round
+  const handleCancelDrop = () => {
+    setShowDropConfirmModal(false);
+  };
+
+  const selectedCount = selectedCardIds.size;
+
+  const singleSelectedId =
+    selectedCount === 1
+      ? Array.from(selectedCardIds)[0]
+      : null;
 
   return (
     <div className="w-full bg-[#0B100E]/98 backdrop-blur border-t border-[#1C2822] p-2 sm:p-3 text-[#EAECEB] pb-[max(0.75rem,env(safe-area-inset-bottom))]">
@@ -423,17 +516,28 @@ const selectedCount = selectedCardIds.size;
                   : 'Requires a natural pure sequence (3+ cards of same suit, no Joker)'
               }
             >
-              {(naturalRummy || hasRevealedRummy) && (!isMyTurn || turnPhase !== 'DISCARD') ? (
+              {(naturalRummy || hasRevealedRummy) &&
+              (!isMyTurn || turnPhase !== 'DISCARD') ? (
                 <Sparkles className="w-3.5 h-3.5 text-[#0A0F0D]" />
               ) : (
                 <Eye className="w-3.5 h-3.5 text-[#D4AF37]" />
               )}
-              <span>{hasRevealedRummy ? 'VIEW WILD JOKER' : 'SHOW WILD JOKER'}</span>
-              {(naturalRummy || hasRevealedRummy) && (!isMyTurn || turnPhase !== 'DISCARD') && (
-                <span className="text-[9px] px-1.5 py-0.2 bg-[#0A0F0D] text-[#D4AF37] font-black rounded-full uppercase">
-                  {hasRevealedRummy ? 'Eligible' : 'Rummy Ready'}
-                </span>
-              )}
+
+              <span>
+                {hasRevealedRummy
+                  ? 'VIEW WILD JOKER'
+                  : 'SHOW WILD JOKER'}
+              </span>
+
+              {(naturalRummy || hasRevealedRummy) &&
+                (!isMyTurn || turnPhase !== 'DISCARD') && (
+                  <span className="text-[9px] px-1.5 py-0.2 bg-[#0A0F0D] text-[#D4AF37] font-black rounded-full uppercase">
+                    {hasRevealedRummy
+                      ? 'Eligible'
+                      : 'Rummy Ready'}
+                  </span>
+                )}
+
               {isMyTurn && turnPhase === 'DISCARD' && (
                 <span className="text-[9px] px-1.5 py-0.2 bg-[#2A1818] text-[#E07A7A] font-bold rounded-full uppercase">
                   Wait Turn
@@ -445,7 +549,9 @@ const selectedCount = selectedCardIds.size;
           {hiddenJokerMode && hasRevealedRummy && (
             <div className="hidden sm:inline-flex items-center gap-1 px-2.5 py-1 bg-[#12241A] border border-[#234A35] text-[#52B788] text-[11px] font-bold rounded-lg">
               <Unlock className="w-3 h-3 text-[#52B788]" />
-              <span>Rummy Revealed • Open Pile Unlocked</span>
+              <span>
+                Rummy Revealed • Open Pile Unlocked
+              </span>
             </div>
           )}
         </div>
@@ -463,7 +569,11 @@ const selectedCount = selectedCardIds.size;
                     ? 'bg-[#8C2526] hover:bg-[#A32E30] text-white shadow-lg shadow-[#8C2526]/40 border border-[#B91C1C] ring-2 ring-[#B91C1C]/40 animate-pulse'
                     : 'bg-[#131916] text-[#55635C] border border-[#1A231F] cursor-not-allowed opacity-60'
                 }`}
-                title={selectedCount === 1 ? 'Discard the selected card to end turn' : 'Select exactly 1 card to discard'}
+                title={
+                  selectedCount === 1
+                    ? 'Discard the selected card to end turn'
+                    : 'Select exactly 1 card to discard'
+                }
               >
                 <span>Discard Card</span>
               </button>
@@ -477,7 +587,11 @@ const selectedCount = selectedCardIds.size;
                     ? 'bg-gradient-to-r from-[#D4AF37] to-[#C99C25] hover:from-[#E5C158] hover:to-[#D4AF37] text-[#0A0F0D] shadow-lg shadow-[#D4AF37]/30 ring-2 ring-[#D4AF37]/60 font-black font-display tracking-wider'
                     : 'bg-[#131916] text-[#55635C] border border-[#1A231F] cursor-not-allowed opacity-60'
                 }`}
-                title={cards.length === 14 ? 'Begin multi-step declaration' : 'Must draw a card (14 cards in hand) before declaring'}
+                title={
+                  cards.length === 14
+                    ? 'Begin multi-step declaration'
+                    : 'Must draw a card (14 cards in hand) before declaring'
+                }
               >
                 <CheckCircle2 className="w-4 h-4 text-[#0A0F0D]" />
                 <span>DECLARE</span>
@@ -486,27 +600,29 @@ const selectedCount = selectedCardIds.size;
           )}
 
           {isMyTurn && turnPhase === 'DRAW' && (
-  <>
-    {totalPoints < maxPointLimit && (
-      <button
-        id="btn-drop"
-        type="button"
-        onClick={handleDropClick}
-        className="min-h-[44px] sm:min-h-[36px] px-4 py-1.5 bg-[#261011] hover:bg-[#351416] text-[#F87171] border border-[#7F1D1D] rounded-xl text-xs sm:text-sm font-black shadow-md transition cursor-pointer"
-        title={`Drop this round for ${
-          turnsTakenThisRound === 0 ? 20 : 40
-        } points`}
-      >
-        DROP ROUND
-      </button>
-    )}
+            <>
+              {totalPoints < maxPointLimit && (
+                <button
+                  id="btn-drop"
+                  type="button"
+                  onClick={handleDropClick}
+                  className="min-h-[44px] sm:min-h-[36px] px-4 py-1.5 bg-[#261011] hover:bg-[#351416] text-[#F87171] border border-[#7F1D1D] rounded-xl text-xs sm:text-sm font-black shadow-md transition cursor-pointer"
+                  title={`Drop this round for ${
+                    turnsTakenThisRound === 0 ? 20 : 40
+                  } points`}
+                >
+                  DROP ROUND
+                </button>
+              )}
 
-    <div className="min-h-[44px] sm:min-h-[36px] px-3.5 py-1.5 bg-[#1D170A] border border-[#D4AF37]/50 text-[#D4AF37] text-xs font-bold rounded-xl flex items-center gap-2 animate-pulse shadow-md">
-      <span className="w-2 h-2 rounded-full bg-[#D4AF37] animate-ping" />
-      <span>Tap Draw or Discard pile above</span>
-    </div>
-  </>
-)}
+              <div className="min-h-[44px] sm:min-h-[36px] px-3.5 py-1.5 bg-[#1D170A] border border-[#D4AF37]/50 text-[#D4AF37] text-xs font-bold rounded-xl flex items-center gap-2 animate-pulse shadow-md">
+                <span className="w-2 h-2 rounded-full bg-[#D4AF37] animate-ping" />
+                <span>
+                  Tap Draw or Discard pile above
+                </span>
+              </div>
+            </>
+          )}
         </div>
       </div>
 
@@ -517,6 +633,7 @@ const selectedCount = selectedCardIds.size;
             <AlertCircle className="w-4 h-4 text-[#D4AF37] shrink-0" />
             <span>{hintMessage}</span>
           </div>
+
           <button
             onClick={() => setHintMessage(null)}
             className="text-[#8FA399] hover:text-white text-xs px-2 py-0.5 cursor-pointer"
@@ -531,16 +648,27 @@ const selectedCount = selectedCardIds.size;
         {cardGroups.map((groupCardIds, groupIndex) => {
           const groupCards = groupCardIds
             .map((id) => cardMap.get(id))
-            .filter((c): c is Card => c !== undefined);
+            .filter(
+              (c): c is Card => c !== undefined
+            );
 
-          const classification = classifyCombination(groupCards, wildJokerCard);
-          const hasSelectedCardInGroup = groupCardIds.some((id) => selectedCardIds.has(id));
+          const classification = classifyCombination(
+            groupCards,
+            wildJokerCard
+          );
+
+          const hasSelectedCardInGroup =
+            groupCardIds.some((id) =>
+              selectedCardIds.has(id)
+            );
 
           return (
             <div
               key={groupIndex}
               className={`flex-shrink-0 bg-[#0D1411]/95 border rounded-2xl p-2 sm:p-2.5 flex flex-col gap-1.5 transition-all shadow-lg ${
-                hasSelectedCardInGroup ? 'border-[#D4AF37]/40 ring-1 ring-[#D4AF37]/20' : 'border-[#1B2721]'
+                hasSelectedCardInGroup
+                  ? 'border-[#D4AF37]/40 ring-1 ring-[#D4AF37]/20'
+                  : 'border-[#1B2721]'
               }`}
             >
               {/* Group Header & Combination Status Badge */}
@@ -573,7 +701,9 @@ const selectedCount = selectedCardIds.size;
 
                 {!classification && (
                   <span className="px-2 py-0.5 text-[10px] font-medium rounded-full bg-[#141A17] text-[#6E7E76] border border-[#1E2622]">
-                    {groupCards.length >= 3 ? 'Invalid group' : 'Ungrouped'}
+                    {groupCards.length >= 3
+                      ? 'Invalid group'
+                      : 'Ungrouped'}
                   </span>
                 )}
               </div>
@@ -581,13 +711,19 @@ const selectedCount = selectedCardIds.size;
               {/* Cards Row in this group */}
               <div className="flex items-center -space-x-3 sm:-space-x-4 py-1 px-1 min-h-[95px] sm:min-h-[110px]">
                 {groupCards.map((card) => {
-                  const isSelected = selectedCardIds.has(card.id);
+                  const isSelected =
+                    selectedCardIds.has(card.id);
+
                   return (
                     <div
                       key={card.id}
-                      onClick={() => handleCardClick(card.id)}
+                      onClick={() =>
+                        handleCardClick(card.id)
+                      }
                       className={`cursor-pointer transition-transform select-none ${
-                        isSelected ? '-translate-y-3 scale-105 z-30' : 'hover:-translate-y-1'
+                        isSelected
+                          ? '-translate-y-3 scale-105 z-30'
+                          : 'hover:-translate-y-1'
                       }`}
                     >
                       <CardView
@@ -602,15 +738,24 @@ const selectedCount = selectedCardIds.size;
               </div>
 
               {/* Move selected cards to this group */}
-              {selectedCount > 0 && !groupCardIds.every((id) => selectedCardIds.has(id)) && (
-                <button
-                  onClick={() => handleMoveSelectedToGroup(groupIndex)}
-                  className="w-full min-h-[30px] py-1 text-[10px] bg-[#141E19] hover:bg-[#1C2923] active:scale-95 text-[#DCE2DF] rounded-lg border border-[#23332B] transition flex items-center justify-center gap-1 cursor-pointer font-medium"
-                >
-                  <ArrowRightLeft className="w-2.5 h-2.5 text-[#D4AF37]" />
-                  <span>Move {selectedCount} here</span>
-                </button>
-              )}
+              {selectedCount > 0 &&
+                !groupCardIds.every((id) =>
+                  selectedCardIds.has(id)
+                ) && (
+                  <button
+                    onClick={() =>
+                      handleMoveSelectedToGroup(
+                        groupIndex
+                      )
+                    }
+                    className="w-full min-h-[30px] py-1 text-[10px] bg-[#141E19] hover:bg-[#1C2923] active:scale-95 text-[#DCE2DF] rounded-lg border border-[#23332B] transition flex items-center justify-center gap-1 cursor-pointer font-medium"
+                  >
+                    <ArrowRightLeft className="w-2.5 h-2.5 text-[#D4AF37]" />
+                    <span>
+                      Move {selectedCount} here
+                    </span>
+                  </button>
+                )}
             </div>
           );
         })}
@@ -621,10 +766,97 @@ const selectedCount = selectedCardIds.size;
         <SelectRummyModal
           cards={cards}
           wildJokerCard={wildJokerCard}
-          onClose={() => setShowSelectRummyModal(false)}
+          onClose={() =>
+            setShowSelectRummyModal(false)
+          }
           onConfirm={handleConfirmSelectRummy}
         />
       )}
+
+      {/* Drop Round Confirmation Modal */}
+{showDropConfirmModal &&
+  createPortal(
+    <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/70 backdrop-blur-sm p-4">
+      <div className="w-full max-w-md bg-[#0B120F] border border-[#D4AF37]/60 rounded-2xl shadow-2xl shadow-black/60 overflow-hidden">
+
+        {/* Header */}
+        <div className="px-5 py-4 border-b border-[#1C2922] flex items-center justify-between">
+          <div>
+            <div className="text-[#D4AF37] text-xs font-black uppercase tracking-widest">
+              Drop Round
+            </div>
+
+            <h2 className="mt-1 text-xl font-black text-[#F2F4F3]">
+              Are you sure you want to drop?
+            </h2>
+          </div>
+
+          <button
+            type="button"
+            onClick={handleCancelDrop}
+            className="w-9 h-9 rounded-full border border-[#26352E] text-[#8FA399] hover:text-white hover:bg-[#18221D] transition cursor-pointer"
+            aria-label="Cancel drop"
+          >
+            ✕
+          </button>
+        </div>
+
+        {/* Body */}
+        <div className="px-5 py-6">
+
+          <div className="rounded-xl border border-[#7F1D1D]/70 bg-[#211011] p-5 text-center">
+
+            <div className="text-[#F87171] text-xs font-black uppercase tracking-widest">
+              You will receive
+            </div>
+
+            <div className="mt-2 text-4xl font-black text-[#F87171]">
+              {turnsTakenThisRound === 0 ? 20 : 40}
+            </div>
+
+            <div className="text-[#F87171] text-sm font-black">
+              POINTS
+            </div>
+
+            <p className="mt-3 text-sm text-[#B7C0BB] leading-relaxed">
+              {turnsTakenThisRound === 0
+                ? "You haven't completed a turn yet this round, so dropping now gives you 20 points."
+                : "You have already completed a turn this round, so dropping now gives you 40 points."}
+            </p>
+
+          </div>
+
+          <p className="mt-4 text-sm text-[#8FA399] text-center leading-relaxed">
+            After dropping, you cannot play again until the next round.
+          </p>
+
+        </div>
+
+        {/* Buttons */}
+        <div className="px-5 py-4 border-t border-[#1C2922] flex gap-3 justify-end">
+
+          <button
+            type="button"
+            onClick={handleCancelDrop}
+            className="min-h-[44px] px-5 rounded-xl border border-[#2A3831] bg-[#111A16] hover:bg-[#19231E] text-[#B7C0BB] text-sm font-bold transition cursor-pointer"
+          >
+            CANCEL
+          </button>
+
+          <button
+            type="button"
+            onClick={handleConfirmDrop}
+            className="min-h-[44px] px-5 rounded-xl bg-[#8F2525] hover:bg-[#A52D2D] text-white text-sm font-black transition shadow-lg cursor-pointer"
+          >
+            CONFIRM DROP
+          </button>
+
+        </div>
+
+      </div>
+    </div>,
+    document.body
+  )}
     </div>
   );
 };

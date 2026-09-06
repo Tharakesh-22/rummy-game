@@ -144,14 +144,69 @@ export function isValidSameSuitSequence(cards: Card[], wildJokerCard?: Card | nu
 }
 
 /**
- * Checks if a group of cards is a valid RUMMY combination for hand validation and scoring.
- * Under Indian Rummy rules:
- * A continuous same-suit sequence — whether pure (no jokers) or completed by a Joker/Wild Joker
- * (e.g. 8♠ + WILD JOKER + 10♠, or 4♥ + 5♥ + WILD JOKER + 7♥) — is accepted as a valid RUMMY.
+ * Checks if a group of cards is a RUMMY combination.
+ *
+ * IMPORTANT:
+ * For classification purposes, RUMMY is determined from the
+ * ACTUAL rank and suit printed on the cards.
+ *
+ * Therefore, if the current Wild Joker happens to be a card that
+ * naturally belongs inside a consecutive same-suit sequence,
+ * that group is still RUMMY.
+ *
+ * Examples:
+ *   4♥ + 5♥(Wild Joker) + 6♥ -> RUMMY
+ *   5♠ + 6♠ + 7♠            -> RUMMY
+ *   9♦ + 10♦ + J♦            -> RUMMY
+ *
+ * However, if the actual cards do not themselves form a natural
+ * sequence and a Joker is required to complete the sequence,
+ * classifyCombination() will fall through to SECONDS.
+ *
+ * IMPORTANT:
+ * This function is intentionally separate from isNaturalRummy().
+ * isNaturalRummy() is used by the Hidden Joker reveal logic and
+ * must continue to reject Wild/Printed Jokers.
  */
-export function isRummy(cards: Card[], wildJokerCard?: Card | null): boolean {
+export function isRummy(
+  cards: Card[],
+  wildJokerCard?: Card | null
+): boolean {
   if (cards.length < 3) return false;
-  return isValidSameSuitSequence(cards, wildJokerCard);
+
+  // A Printed Joker has no real suit/rank sequence and therefore
+  // can never make the actual physical cards a natural Rummy.
+  for (const card of cards) {
+    if (card.suit === 'JOKER') {
+      return false;
+    }
+  }
+
+  // Check the ACTUAL printed suits and ranks.
+  // We intentionally do NOT call isCardWildJoker() here.
+  //
+  // This means a physical card such as 5♥ remains 5♥ for the
+  // purpose of deciding whether the cards themselves form
+  // 4♥-5♥-6♥, even when 5♥ is the current Wild Joker.
+  const targetSuit = cards[0].suit;
+
+  if (targetSuit === 'JOKER') {
+    return false;
+  }
+
+  for (const card of cards) {
+    if (card.suit !== targetSuit) {
+      return false;
+    }
+  }
+
+  // The actual printed ranks must form a consecutive sequence.
+  // This supports:
+  //   A-2-3
+  //   Q-K-A
+  // and rejects:
+  //   K-A-2
+  return isValidConsecutiveSequence(cards);
 }
 
 /**
