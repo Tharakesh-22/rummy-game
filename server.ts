@@ -10,7 +10,7 @@ import { GameSettings } from './src/game/types';
 
 async function startServer() {
   const app = express();
-  const PORT = 3000;
+  const PORT = Number(process.env.PORT) || 3000;
   const server = http.createServer(app);
 
   app.use(express.json());
@@ -889,15 +889,9 @@ async function startServer() {
   // START SERVER
   // ============================================================
 
-  server.listen(
-    PORT,
-    '0.0.0.0',
-    () => {
-      console.log(
-        `Rummy Multiplayer server running on http://0.0.0.0:${PORT}`
-      );
-    }
-  );
+  server.listen(PORT, '0.0.0.0', () => {
+  console.log(`Server running on port ${PORT}`);
+});
 }
 
 startServer();
