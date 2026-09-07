@@ -7,6 +7,7 @@ import { classifyCombination } from '../game/combinationValidator';
 import { RANK_VALUE_MAP } from '../game/rules';
 import { findNaturalRummy } from '../game/rummyDetector';
 import { SelectRummyModal } from './SelectRummyModal';
+import { ReshuffleModal } from './ReshuffleModal';
 import {
   ArrowRightLeft,
   Sparkles,
@@ -41,6 +42,8 @@ interface HandViewProps {
   totalPoints: number;
   maxPointLimit: number;
   turnsTakenThisRound: number;
+  reshuffleAvailableForPlayer?: boolean;
+  onReshuffle?: (cardIds: string[]) => void;
 }
 
 export const HandView: React.FC<HandViewProps> = ({
@@ -62,6 +65,8 @@ export const HandView: React.FC<HandViewProps> = ({
   totalPoints,
   maxPointLimit,
   turnsTakenThisRound,
+  reshuffleAvailableForPlayer = false,
+  onReshuffle,
 }) => {
   // Set of selected card IDs (supports multi-selection for touch screens)
   const [selectedCardIds, setSelectedCardIds] = useState<Set<string>>(new Set());
@@ -84,7 +89,7 @@ export const HandView: React.FC<HandViewProps> = ({
 
   // Modal for confirming Drop Round
   const [showDropConfirmModal, setShowDropConfirmModal] = useState(false);
-
+  const [showReshuffleModal, setShowReshuffleModal] = useState(false);
   // Track previous round number to reset groups when round changes
   const lastRoundRef = useRef<number>(roundNumber);
 
@@ -556,8 +561,21 @@ export const HandView: React.FC<HandViewProps> = ({
           )}
         </div>
 
-        {/* Right Side: Turn Action Buttons (Discard & Declare) */}
+        {/* Right Side: Turn Action Buttons */}
         <div className="flex items-center gap-2">
+          {reshuffleAvailableForPlayer &&
+  onReshuffle && (
+    <button
+      id="btn-reshuffle-round"
+      type="button"
+      onClick={() => setShowReshuffleModal(true)}
+      className="min-h-[44px] sm:min-h-[36px] px-4 py-1.5 bg-[#171F19] hover:bg-[#203027] text-[#D4AF37] border border-[#D4AF37]/60 rounded-xl text-xs sm:text-sm font-black shadow-md transition cursor-pointer flex items-center gap-1.5"
+      title="You have 3 doubles and a qualifying Joker. Reshuffle the round before anyone acts."
+    >
+      <RotateCcw className="w-4 h-4" />
+      RESHUFFLE
+    </button>
+  )}
           {isMyTurn && turnPhase === 'DISCARD' && (
             <>
               <button
@@ -772,6 +790,20 @@ export const HandView: React.FC<HandViewProps> = ({
           onConfirm={handleConfirmSelectRummy}
         />
       )}
+      {showReshuffleModal &&
+  reshuffleAvailableForPlayer &&
+  onReshuffle && (
+    <ReshuffleModal
+      cards={cards}
+      wildJokerCard={wildJokerCard}
+      hiddenJokerMode={hiddenJokerMode}
+      onClose={() => setShowReshuffleModal(false)}
+      onConfirm={(cardIds) => {
+        setShowReshuffleModal(false);
+        onReshuffle(cardIds);
+      }}
+    />
+  )}
 
       {/* Drop Round Confirmation Modal */}
 {showDropConfirmModal &&

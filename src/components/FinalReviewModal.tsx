@@ -493,14 +493,15 @@ export const FinalReviewModal: React.FC<FinalReviewModalProps> = ({
               <div className="max-w-md mx-auto space-y-2">
                 <div className="inline-flex items-center gap-2 px-3 py-1 bg-[#15221B] border border-[#2A3F34] rounded-full text-xs text-[#74C69D]">
                   <Clock className="w-3.5 h-3.5 animate-spin" />
-                  <span>Processing Remaining Players One by One...</span>
+                  <span>Processing Remaining Players Simultaneously...</span>
                 </div>
                 <h3 className="text-lg font-bold text-[#FAFBFB]">
                   Authoritative Review in Progress
                 </h3>
                 <p className="text-xs text-[#8FA399]">
-                  Each player is deciding whether they can group their cards into valid Rummy
-                  combinations. Scores will be finalized once all active players are processed.
+                  All remaining active players can review and submit their cards at the same time.
+                  Dropped players are already recorded. Scores will be finalized automatically once
+                  every remaining active player has submitted.
                 </p>
               </div>
 
@@ -520,60 +521,128 @@ export const FinalReviewModal: React.FC<FinalReviewModalProps> = ({
                   <span className="font-mono font-bold text-[#52B788]">0 pts</span>
                 </div>
 
-                {/* Remaining players */}
-                {finalReviewState.pendingPlayerIds.map((pId) => {
-                  const decision = finalReviewState.playerDecisions[pId];
-                  const isCurrent =
-  finalReviewState.reviewingPlayerIds?.includes(pId) === true &&
-  !finalReviewState.completedPlayerIds.includes(pId);
+                {/* All remaining players */}
+{finalReviewState.pendingPlayerIds.map((pId) => {
+  const decision =
+    finalReviewState.playerDecisions[pId];
 
-                  return (
-                    <div
-                      key={pId}
-                      className={`p-3 flex items-center justify-between text-xs ${
-                        isCurrent ? 'bg-[#2E2405]/20 font-bold' : ''
-                      }`}
-                    >
-                      <div className="flex items-center gap-2 truncate">
-                        {decision?.status === 'SUBMITTED' ? (
-                          <CheckCircle2 className="w-4 h-4 text-[#52B788]" />
-                        ) : decision?.status === 'DECLINED' ? (
-                          <X className="w-4 h-4 text-[#EF4444]" />
-                        ) : isCurrent ? (
-                          <Clock className="w-4 h-4 text-[#D4AF37] animate-pulse" />
-                        ) : (
-                          <div className="w-4 h-4 rounded-full border border-[#23332B]" />
-                        )}
+  const player =
+    players.find(
+      (p) => p.id === pId
+    );
 
-                        <span className="text-[#FAFBFB] truncate">
-                          {decision?.playerName || players.find((player) => player.id === pId)?.name || pId}
-                        </span>
+  const isDropped =
+    player?.hasDroppedThisRound === true;
 
-                        {pId === myPlayerId && (
-                          <span className="text-[10px] text-[#7A8A82]">(You)</span>
-                        )}
+  const isCurrent =
+    !isDropped &&
+    finalReviewState.reviewingPlayerIds?.includes(
+      pId
+    ) === true &&
+    !finalReviewState.completedPlayerIds.includes(
+      pId
+    );
 
-                        {isCurrent && (
-                          <span className="text-[10px] bg-[#2E2405] text-[#D4AF37] px-1.5 py-0.5 rounded font-bold uppercase">
-                            Reviewing
-                          </span>
-                        )}
-                      </div>
+  const isSubmitted =
+    decision?.status === 'SUBMITTED';
 
-                      <div className="font-mono text-xs">
-                        {decision?.status === 'SUBMITTED' ? (
-                          <span className="text-[#D4AF37]">
-                            +{decision.calculatedPoints} pts
-                          </span>
-                        ) : decision?.status === 'DECLINED' ? (
-                          <span className="text-[#EF4444]">+80 pts</span>
-                        ) : (
-                          <span className="text-[#7A8A82] italic">Pending</span>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })}
+  const isDeclined =
+    decision?.status === 'DECLINED';
+
+  return (
+    <div
+      key={pId}
+      className={`p-3 flex items-center justify-between text-xs ${
+        isCurrent
+          ? 'bg-[#2E2405]/20 font-bold'
+          : isSubmitted
+          ? 'bg-[#143325]/15'
+          : isDropped
+          ? 'bg-[#261515]/20'
+          : ''
+      }`}
+    >
+      <div className="flex items-center gap-2 truncate">
+
+        {/* Status Icon */}
+        {isDropped ? (
+          <X className="w-4 h-4 text-[#E07A7A]" />
+        ) : isSubmitted ? (
+          <CheckCircle2 className="w-4 h-4 text-[#52B788]" />
+        ) : isDeclined ? (
+          <X className="w-4 h-4 text-[#EF4444]" />
+        ) : isCurrent ? (
+          <Clock className="w-4 h-4 text-[#D4AF37] animate-pulse" />
+        ) : (
+          <div className="w-4 h-4 rounded-full border border-[#23332B]" />
+        )}
+
+        {/* Player Name */}
+        <span className="text-[#FAFBFB] truncate">
+          {decision?.playerName ||
+            player?.name ||
+            pId}
+        </span>
+
+        {/* You */}
+        {pId === myPlayerId && (
+          <span className="text-[10px] text-[#7A8A82]">
+            (You)
+          </span>
+        )}
+
+        {/* DROPPED */}
+        {isDropped && (
+          <span className="text-[10px] bg-[#3B1516] text-[#E07A7A] px-1.5 py-0.5 rounded font-bold uppercase">
+            Dropped
+          </span>
+        )}
+
+        {/* REVIEWING */}
+        {isCurrent && (
+          <span className="text-[10px] bg-[#2E2405] text-[#D4AF37] px-1.5 py-0.5 rounded font-bold uppercase">
+            Reviewing
+          </span>
+        )}
+
+        {/* SUBMITTED */}
+        {isSubmitted && !isDropped && (
+          <span className="text-[10px] bg-[#143325] text-[#52B788] px-1.5 py-0.5 rounded font-bold uppercase">
+            Submitted
+          </span>
+        )}
+
+        {/* DECLINED */}
+        {isDeclined && !isDropped && (
+          <span className="text-[10px] bg-[#3B1516] text-[#F87171] px-1.5 py-0.5 rounded font-bold uppercase">
+            Declined
+          </span>
+        )}
+      </div>
+
+      {/* Points / Status */}
+      <div className="font-mono text-xs">
+        {isDropped ? (
+          <span className="text-[#E07A7A]">
+            +{decision?.calculatedPoints ?? 0} pts
+          </span>
+        ) : isSubmitted ? (
+          <span className="text-[#D4AF37]">
+            +{decision?.calculatedPoints ?? 0} pts
+          </span>
+        ) : isDeclined ? (
+          <span className="text-[#EF4444]">
+            +{decision?.calculatedPoints ?? 80} pts
+          </span>
+        ) : (
+          <span className="text-[#7A8A82] italic">
+            Pending
+          </span>
+        )}
+      </div>
+    </div>
+  );
+})}
               </div>
             </div>
           )}

@@ -16,6 +16,20 @@ export function getSocket(): Socket {
   return socket;
 }
 
+export function reshuffleRoundViaSocket(
+  roomCode: string,
+  playerId: string,
+  selectedCardIds: string[]
+) {
+  const s = getSocket();
+
+  s.emit('game:reshuffle', {
+    roomCode,
+    playerId,
+    selectedCardIds,
+  });
+}
+
 export function getOrCreatePlayerId(): string {
   // Use sessionStorage so every browser tab gets its own player identity.
   // The ID survives refreshes in the same tab, but a new tab gets a new ID.

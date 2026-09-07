@@ -10,6 +10,7 @@ import {
   startRoomViaSocket,
   startNextRoundViaSocket,
   dropRoundViaSocket,
+  reshuffleRoundViaSocket,
   drawCardViaSocket,
   discardCardViaSocket,
   declareHandViaSocket,
@@ -226,6 +227,18 @@ export default function App() {
   );
 };
 
+  const handleReshuffleRound = (
+  selectedCardIds: string[]
+) => {
+  if (!roomState) return;
+
+  reshuffleRoundViaSocket(
+    roomState.roomCode,
+    myPlayerId,
+    selectedCardIds
+  );
+};
+
   const handleDrawCard = (pile: 'closed' | 'open') => {
     if (!roomState) return;
     drawCardViaSocket(roomState.roomCode, myPlayerId, pile);
@@ -348,6 +361,10 @@ const handleLeaveRoom = () => {
               totalPoints={myPlayer.totalPoints}
 maxPointLimit={roomState.settings.maxPointLimit}
 turnsTakenThisRound={myPlayer.turnsTakenThisRound || 0}
+reshuffleAvailableForPlayer={
+  roomState.reshuffleAvailableForPlayer === true
+}
+onReshuffle={handleReshuffleRound}
             />
           )}
         </div>

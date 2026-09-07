@@ -47,6 +47,7 @@ interface ServerRoom {
   activePlayerIndex: number;
   turnPhase: 'DRAW' | 'DISCARD';
   turnStartedAt: number;
+  reshuffleWindowOpen: boolean;
   drawPile: Card[];
   discardPile: Card[];
   secretWildJoker: Card; // Authoritative Wild Joker on server
@@ -115,6 +116,7 @@ export class RoomManager {
       activePlayerIndex: 0,
       turnPhase: 'DRAW',
       turnStartedAt: Date.now(),
+      reshuffleWindowOpen: false,
       drawPile: [],
       discardPile: [],
       secretWildJoker: {
@@ -488,7 +490,7 @@ export class RoomManager {
     room.activePlayerIndex = openingIndex !== -1 ? openingIndex : 0;
     room.turnPhase = 'DRAW';
     room.turnStartedAt = Date.now();
-
+    room.reshuffleWindowOpen = true;
     // Initialize round-specific Hidden Joker state
     room.hiddenJokerState = {
       openingPlayerId: room.openingPlayerId,
@@ -623,7 +625,7 @@ export class RoomManager {
     const room = this.rooms.get(roomCode);
     if (!room) return { success: false, error: 'Room not found' };
     if (room.phase !== 'PLAYING') return { success: false, error: 'Game not currently active' };
-
+    room.reshuffleWindowOpen = false;
     const currentPlayer = room.players[room.activePlayerIndex];
     if (!currentPlayer || currentPlayer.id !== playerId) {
       return { success: false, error: 'Not your turn' };
@@ -838,7 +840,7 @@ if (room.drawPile.length === 0) {
     if (cardIndex === -1) {
       return { success: false, error: 'Card not in your hand' };
     }
-
+    room.reshuffleWindowOpen = false;
     const [discardedCard] = currentPlayer.cards.splice(cardIndex, 1);
     currentPlayer.cardCount = currentPlayer.cards.length;
     currentPlayer.hasDrawn = false;
@@ -862,6 +864,304 @@ if (room.drawPile.length === 0) {
 
     return { success: true };
   }
+
+  /**
+ * Determines whether a card qualifies as the Joker for
+ * the start-of-round reshuffle rule.
+ *
+ * OPEN:
+ *   Printed Joker OR current Wild Joker.
+ *
+ * HIDDEN:
+ *   Printed Joker ONLY.
+ *
+ * The server uses the secret Wild Joker directly, so the
+ * hidden Joker is never exposed to the client.
+ */
+private isReshuffleQualifyingJoker(
+  room: ServerRoom,
+  card: Card
+): boolean {
+  if (room.settings.jokerMode === 'HIDDEN') {
+    return isPrintedJoker(card);
+  }
+
+  return (
+    isPrintedJoker(card) ||
+    isCardWildJoker(card, room.secretWildJoker)
+  );
+}
+
+/**
+ * Checks whether the player's current 13-card hand contains:
+ *
+ *   - 3 doubles
+ *   - 1 qualifying Joker
+ *
+ * A double means two physical cards with the same rank AND suit.
+ */
+private hasReshufflePattern(
+  room: ServerRoom,
+  player: Player
+): boolean {
+  if (player.status !== 'ACTIVE') {
+    return false;
+  }
+
+  if (player.cards.length !== 13) {
+    return false;
+  }
+
+  const qualifyingJokers = player.cards.filter((card) =>
+    this.isReshuffleQualifyingJoker(room, card)
+  );
+
+  if (qualifyingJokers.length === 0) {
+    return false;
+  }
+
+  /*
+   * Do not allow Joker cards to be counted as doubles.
+   * This uses the authoritative server Wild Joker even in
+   * Hidden Joker mode.
+   */
+  const normalCards = player.cards.filter(
+    (card) => !isCardWildJoker(card, room.secretWildJoker)
+  );
+
+  const counts = new Map<string, number>();
+
+  for (const card of normalCards) {
+    const key = `${card.suit}-${card.rank}`;
+    counts.set(key, (counts.get(key) || 0) + 1);
+  }
+
+  let doubleCount = 0;
+
+  for (const count of counts.values()) {
+    doubleCount += Math.floor(count / 2);
+  }
+
+  return doubleCount >= 3;
+}
+
+/**
+ * Start-of-round 3-Doubles + Joker reshuffle.
+ *
+ * This action is intentionally NOT turn-based.
+ * An eligible player may use it before anybody has
+ * performed the first action of the round.
+ */
+public playerReshuffleRound(
+  roomCode: string,
+  playerId: string,
+  selectedCardIds: string[]
+): { success: boolean; error?: string } {
+  const room = this.rooms.get(roomCode.toUpperCase());
+
+  if (!room) {
+    return {
+      success: false,
+      error: 'Room not found',
+    };
+  }
+
+  if (room.phase !== 'PLAYING') {
+    return {
+      success: false,
+      error: 'The game is not currently active.',
+    };
+  }
+
+  if (!room.reshuffleWindowOpen) {
+    return {
+      success: false,
+      error: 'The reshuffle opportunity has already ended for this round.',
+    };
+  }
+
+  const player = room.players.find(
+    (p) => p.id === playerId
+  );
+
+  if (!player) {
+    return {
+      success: false,
+      error: 'Player not found.',
+    };
+  }
+
+  if (player.status !== 'ACTIVE') {
+    return {
+      success: false,
+      error: 'Only active players can request a reshuffle.',
+    };
+  }
+
+  if (player.cards.length !== 13) {
+    return {
+      success: false,
+      error: 'You must have exactly 13 cards.',
+    };
+  }
+
+  if (!this.hasReshufflePattern(room, player)) {
+    return {
+      success: false,
+      error:
+        room.settings.jokerMode === 'HIDDEN'
+          ? 'You need 3 doubles and a Printed Joker.'
+          : 'You need 3 doubles and a Joker or Wild Joker.',
+    };
+  }
+
+  /*
+   * Exactly 7 cards must be submitted:
+   *
+   * 6 cards = 3 doubles
+   * 1 card  = qualifying Joker
+   */
+  if (
+    !Array.isArray(selectedCardIds) ||
+    selectedCardIds.length !== 7
+  ) {
+    return {
+      success: false,
+      error:
+        'Submit exactly 7 cards: three doubles and one Joker.',
+    };
+  }
+
+  const uniqueIds = new Set(selectedCardIds);
+
+  if (uniqueIds.size !== 7) {
+    return {
+      success: false,
+      error: 'The submitted cards must be unique.',
+    };
+  }
+
+  const handCardMap = new Map(
+    player.cards.map((card) => [card.id, card])
+  );
+
+  const selectedCards: Card[] = [];
+
+  for (const cardId of selectedCardIds) {
+    const card = handCardMap.get(cardId);
+
+    if (!card) {
+      return {
+        success: false,
+        error: 'One or more submitted cards are not in your hand.',
+      };
+    }
+
+    selectedCards.push(card);
+  }
+
+  const qualifyingJokers = selectedCards.filter((card) =>
+    this.isReshuffleQualifyingJoker(room, card)
+  );
+
+  if (qualifyingJokers.length !== 1) {
+    return {
+      success: false,
+      error:
+        room.settings.jokerMode === 'HIDDEN'
+          ? 'Submit exactly one Printed Joker.'
+          : 'Submit exactly one Joker or Wild Joker.',
+    };
+  }
+
+  /*
+   * The remaining six cards must form exactly three doubles.
+   */
+  const doubleCards = selectedCards.filter(
+    (card) =>
+      !this.isReshuffleQualifyingJoker(room, card)
+  );
+
+  if (doubleCards.length !== 6) {
+    return {
+      success: false,
+      error: 'Six submitted cards must form three doubles.',
+    };
+  }
+
+  const pairCounts = new Map<string, number>();
+
+  for (const card of doubleCards) {
+    /*
+     * A Wild Joker must never be accepted as a double.
+     */
+    if (isCardWildJoker(card, room.secretWildJoker)) {
+      return {
+        success: false,
+        error: 'Wild Joker cards cannot be used as doubles.',
+      };
+    }
+
+    const key = `${card.suit}-${card.rank}`;
+    pairCounts.set(
+      key,
+      (pairCounts.get(key) || 0) + 1
+    );
+  }
+
+  if (pairCounts.size !== 3) {
+    return {
+      success: false,
+      error:
+        'The six cards must contain exactly three different doubles.',
+    };
+  }
+
+  for (const count of pairCounts.values()) {
+    if (count !== 2) {
+      return {
+        success: false,
+        error:
+          'Each double must contain exactly two identical cards.',
+      };
+    }
+  }
+
+  /*
+   * Everything has now been validated by the server.
+   *
+   * Record the request before restarting the round.
+   */
+  this.addSystemMessage(
+    room,
+    `🔄 ${player.name} submitted three doubles and a qualifying Joker. The round is being reshuffled and redealt.`
+  );
+
+  /*
+   * This immediately closes the old window.
+   * startRound() will reopen a fresh opportunity for the
+   * newly dealt cards.
+   */
+  room.reshuffleWindowOpen = false;
+
+  /*
+   * IMPORTANT:
+   * Keep the same round number.
+   *
+   * This means:
+   * Round 1 → reshuffle → still Round 1
+   * Round 2 → reshuffle → still Round 2
+   *
+   * But the entire physical deck is freshly created,
+   * shuffled and dealt again.
+   */
+  this.startRound(room, room.roundNumber);
+
+  return {
+    success: true,
+  };
+}
+
   public playerDrop(
   roomCode: string,
   playerId: string
@@ -919,7 +1219,7 @@ if (room.drawPile.length === 0) {
         'Drop is not available when your score is at or above the maximum limit.',
     };
   }
-
+  room.reshuffleWindowOpen = false;
   const penalty =
     (currentPlayer.turnsTakenThisRound || 0) === 0 ? 20 : 40;
 
@@ -984,7 +1284,7 @@ if (room.drawPile.length === 0) {
     if (room.turnPhase !== 'DISCARD') {
       return { success: false, error: 'You must draw before declaring' };
     }
-
+    room.reshuffleWindowOpen = false;
     room.isProcessingDeclaration = true;
 
     try {
@@ -1082,58 +1382,140 @@ if (room.drawPile.length === 0) {
           ungroupedCardIds: [],
         });
 
-        const remainingActivePlayers = room.players.filter(
+const remainingPlayers = room.players.filter(
   (p) =>
     p.status === 'ACTIVE' &&
-    !p.hasDroppedThisRound &&
     p.id !== currentPlayer.id
 );
 
-        const declarerDecision: FinalReviewPlayerDecision = {
-          playerId: currentPlayer.id,
-          playerName: currentPlayer.name,
-          canGroup: true,
-          submittedGroups: winnerCardGroups,
-          ungroupedCards: [],
-          combinations: declaredCombinations,
-          hasRummy: true,
-          hasSeconds: true,
-          calculatedPoints: 0,
-          reason: 'Declared Winner (0 pts)',
-          status: 'SUBMITTED',
-        };
+const remainingActivePlayers = remainingPlayers.filter(
+  (p) => !p.hasDroppedThisRound
+);
 
-        if (remainingActivePlayers.length === 0) {
-          this.finalizeRoundScoring(room, currentPlayer.id, finishCard);
-        } else {
-          room.awaitingFinalReview = true;
-          room.finalReviewState = {
-  declarerId: currentPlayer.id,
-  declarerName: currentPlayer.name,
-  closingCard: finishCard,
+const droppedPlayers = remainingPlayers.filter(
+  (p) => p.hasDroppedThisRound
+);
 
-  declarerGroups: winnerCardGroups,
-
-  // Keep the old field for compatibility.
-  currentReviewPlayerId:
-    remainingActivePlayers.length > 0
-      ? remainingActivePlayers[0].id
-      : null,
-
-  // ALL remaining active players may review simultaneously.
-  reviewingPlayerIds: remainingActivePlayers.map((p) => p.id),
-
-  pendingPlayerIds: remainingActivePlayers.map((p) => p.id),
-
-  completedPlayerIds: [currentPlayer.id],
-
-  playerDecisions: {
-    [currentPlayer.id]: declarerDecision,
-  },
+const declarerDecision: FinalReviewPlayerDecision = {
+  playerId: currentPlayer.id,
+  playerName: currentPlayer.name,
+  canGroup: true,
+  submittedGroups: winnerCardGroups,
+  ungroupedCards: [],
+  combinations: declaredCombinations,
+  hasRummy: true,
+  hasSeconds: true,
+  calculatedPoints: 0,
+  reason: 'Declared Winner (0 pts)',
+  status: 'SUBMITTED',
 };
-          this.processReviewQueue(room);
-        }
 
+// If nobody else is active, finalize immediately.
+if (remainingActivePlayers.length === 0) {
+  this.finalizeRoundScoring(
+    room,
+    currentPlayer.id,
+    finishCard
+  );
+} else {
+  room.awaitingFinalReview = true;
+
+  /*
+   * All players who were active at declaration time
+   * are displayed in the review table.
+   *
+   * Dropped players are included for visibility,
+   * but they are already completed and do NOT need
+   * to submit a hand.
+   */
+  const droppedDecisions: Record<
+    string,
+    FinalReviewPlayerDecision
+  > = {};
+
+  for (const droppedPlayer of droppedPlayers) {
+    const penalty =
+      (droppedPlayer.turnsTakenThisRound || 0) === 0
+        ? 20
+        : 40;
+
+    droppedDecisions[droppedPlayer.id] = {
+      playerId: droppedPlayer.id,
+      playerName: droppedPlayer.name,
+      canGroup: false,
+      submittedGroups: [],
+      ungroupedCards: [...droppedPlayer.cards],
+      combinations: [],
+      hasRummy: false,
+      hasSeconds: false,
+      calculatedPoints: penalty,
+      reason:
+        penalty === 20
+          ? 'Dropped before first draw (20 pts)'
+          : 'Dropped after playing (40 pts)',
+      status: 'DECLINED',
+    };
+
+    if (!room.finalHandSubmissions) {
+      room.finalHandSubmissions = new Map();
+    }
+
+    room.finalHandSubmissions.set(
+      droppedPlayer.id,
+      {
+        groups: [],
+        ungroupedCardIds:
+          droppedPlayer.cards.map((c) => c.id),
+        couldNotGroup: true,
+      }
+    );
+  }
+
+  room.finalReviewState = {
+    declarerId: currentPlayer.id,
+    declarerName: currentPlayer.name,
+    closingCard: finishCard,
+
+    declarerGroups: winnerCardGroups,
+
+    // Compatibility field only.
+    currentReviewPlayerId:
+      remainingActivePlayers.length > 0
+        ? remainingActivePlayers[0].id
+        : null,
+
+    /*
+     * ONLY active non-dropped players need to submit.
+     * They can all review simultaneously.
+     */
+    reviewingPlayerIds:
+      remainingActivePlayers.map((p) => p.id),
+
+    /*
+     * ALL remaining players are shown in the UI,
+     * including players who dropped.
+     */
+    pendingPlayerIds:
+      remainingPlayers.map((p) => p.id),
+
+    /*
+     * Winner is already completed.
+     * Dropped players are also already completed.
+     */
+    completedPlayerIds: [
+      currentPlayer.id,
+      ...droppedPlayers.map((p) => p.id),
+    ],
+
+    playerDecisions: {
+      [currentPlayer.id]: declarerDecision,
+      ...droppedDecisions,
+    },
+  };
+
+  this.processReviewQueue(room);
+}
+        room.turnStartedAt = Date.now();
         room.lastAction = {
           type: 'DECLARE',
           playerId: currentPlayer.id,
@@ -1568,32 +1950,39 @@ if (!isAllowedReviewer) {
     }
 
     if (!canGroup) {
-      // Player chose "NO — I CANNOT GROUP"
-      room.finalReviewState.playerDecisions[playerId] = {
-        playerId,
-        playerName: player.name,
-        canGroup: false,
-        submittedGroups: [],
-        ungroupedCards: [...player.cards],
-        combinations: [],
-        hasRummy: false,
-        hasSeconds: false,
-        calculatedPoints: 80,
-        reason: 'Could not group — 80 points',
-        status: 'DECLINED',
-      };
-
       room.finalHandSubmissions.set(playerId, {
-        groups: [],
-        ungroupedCardIds: player.cards.map((c) => c.id),
-        couldNotGroup: true,
-      });
+  groups: [],
+  ungroupedCardIds: player.cards.map((c) => c.id),
+  couldNotGroup: true,
+});
 
-      this.addSystemMessage(room, `📋 ${player.name} could not group their hand (80 points).`);
-      this.advanceReviewQueue(room);
-      this.processReviewQueue(room);
-      this.broadcastRoomState(roomCode);
-      return { success: true };
+/*
+ * CRITICAL:
+ * Mark this player as completed immediately.
+ *
+ * Without this, the server keeps waiting for this
+ * player forever even though they already submitted.
+ */
+if (
+  !room.finalReviewState.completedPlayerIds.includes(
+    playerId
+  )
+) {
+  room.finalReviewState.completedPlayerIds.push(
+    playerId
+  );
+}
+
+this.addSystemMessage(
+  room,
+  `📋 ${player.name} could not group their hand (80 points).`
+);
+
+this.advanceReviewQueue(room);
+this.processReviewQueue(room);
+this.broadcastRoomState(roomCode);
+
+return { success: true };
     }
 
     // Player chose "YES — GROUP MY CARDS"
@@ -1628,31 +2017,54 @@ if (!isAllowedReviewer) {
       return [];
     });
 
-    room.finalReviewState.playerDecisions[playerId] = {
-      playerId,
-      playerName: player.name,
-      canGroup: true,
-      submittedGroups: resolvedGroups,
-      ungroupedCards: valRes.ungroupedCards,
-      combinations: valRes.combinations,
-      hasRummy: valRes.hasRummy,
-      hasSeconds: valRes.hasSeconds,
-      calculatedPoints,
-      reason,
-      status: 'SUBMITTED',
-    };
+room.finalReviewState.playerDecisions[playerId] = {
+  playerId,
+  playerName: player.name,
+  canGroup: true,
+  submittedGroups: resolvedGroups,
+  ungroupedCards: valRes.ungroupedCards,
+  combinations: valRes.combinations,
+  hasRummy: valRes.hasRummy,
+  hasSeconds: valRes.hasSeconds,
+  calculatedPoints,
+  reason,
+  status: 'SUBMITTED',
+};
 
-    room.finalHandSubmissions.set(playerId, {
-      groups: submittedGroups,
-      ungroupedCardIds,
-      couldNotGroup: false,
-    });
+room.finalHandSubmissions.set(playerId, {
+  groups: submittedGroups,
+  ungroupedCardIds,
+  couldNotGroup: false,
+});
 
-    this.addSystemMessage(room, `📋 ${player.name} submitted grouping: ${reason}.`);
-    this.advanceReviewQueue(room);
-    this.processReviewQueue(room);
-    this.broadcastRoomState(roomCode);
-    return { success: true };
+/*
+ * CRITICAL:
+ * The player has now finished their review.
+ *
+ * Add them to completedPlayerIds so the server
+ * knows it can finalize once every remaining
+ * active player has submitted.
+ */
+if (
+  !room.finalReviewState.completedPlayerIds.includes(
+    playerId
+  )
+) {
+  room.finalReviewState.completedPlayerIds.push(
+    playerId
+  );
+}
+
+this.addSystemMessage(
+  room,
+  `📋 ${player.name} submitted grouping: ${reason}.`
+);
+
+this.advanceReviewQueue(room);
+this.processReviewQueue(room);
+this.broadcastRoomState(roomCode);
+
+return { success: true };
   }
 
   public playerUpdateGroups(roomCode: string, playerId: string, groups: string[][]): void {
@@ -2097,7 +2509,14 @@ for (const p of room.players) {
     });
 
     const activePlayer = room.players[room.activePlayerIndex];
+    const recipientPlayer = room.players.find(
+  (p) => p.id === recipientPlayerId
+);
 
+const reshuffleAvailableForPlayer =
+  room.reshuffleWindowOpen &&
+  recipientPlayer != null &&
+  this.hasReshufflePattern(room, recipientPlayer);
     return {
       roomCode: room.roomCode,
       phase: room.phase,
@@ -2108,6 +2527,7 @@ for (const p of room.players) {
       currentTurnPlayerId: activePlayer ? activePlayer.id : null,
       turnPhase: room.turnPhase,
       turnStartedAt: room.turnStartedAt,
+      reshuffleAvailableForPlayer,
       drawPileCount: room.drawPile.length,
       discardPile: room.discardPile,
       wildJokerCard: visibleWildJoker,

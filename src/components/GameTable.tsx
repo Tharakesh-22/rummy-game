@@ -65,17 +65,38 @@ export const GameTable: React.FC<GameTableProps> = ({
    * The server provides turnStartedAt.
    * We simply refresh the display every second.
    */
-  const [currentTime, setCurrentTime] = useState(Date.now());
+const [currentTime, setCurrentTime] = useState(() => Date.now());
 
-  useEffect(() => {
-    const interval = window.setInterval(() => {
-      setCurrentTime(Date.now());
-    }, 1000);
+/*
+ * Keep the stopwatch synchronized with the server.
+ *
+ * The timer is informational only:
+ * - no timeout
+ * - no automatic move
+ * - no forced discard/draw
+ *
+ * Immediately refresh when a new server turn timestamp arrives.
+ */
+useEffect(() => {
+  setCurrentTime(Date.now());
+}, [roomState.turnStartedAt]);
 
-    return () => {
-      window.clearInterval(interval);
-    };
-  }, []);
+useEffect(() => {
+  const updateClock = () => {
+    setCurrentTime(Date.now());
+  };
+
+  // Update immediately instead of waiting for the first interval.
+  updateClock();
+
+  // Frequent UI refresh prevents the new turn from visually
+  // staying at 00:00 for a noticeable delay.
+  const interval = window.setInterval(updateClock, 250);
+
+  return () => {
+    window.clearInterval(interval);
+  };
+}, []);
 
   const me = roomState.players.find((p) => p.id === myPlayerId);
   const otherPlayers = roomState.players.filter((p) => p.id !== myPlayerId);
@@ -105,15 +126,17 @@ export const GameTable: React.FC<GameTableProps> = ({
    * Therefore every player's browser measures from
    * the same turn-start timestamp.
    */
-  const elapsedTurnSeconds =
-    roomState.turnStartedAt && !isRoundOver
-      ? Math.max(
-          0,
-          Math.floor(
-            (currentTime - roomState.turnStartedAt) / 1000
-          )
+const elapsedTurnSeconds =
+  roomState.turnStartedAt &&
+  !isRoundOver &&
+  !roomState.awaitingFinalReview
+    ? Math.max(
+        0,
+        Math.floor(
+          (currentTime - roomState.turnStartedAt) / 1000
         )
-      : 0;
+      )
+    : 0;
 
   const elapsedMinutes = Math.floor(
     elapsedTurnSeconds / 60
@@ -325,38 +348,38 @@ export const GameTable: React.FC<GameTableProps> = ({
         </div>
       </header>
 
-      {/* Center Table Surface */}
-      <div className="flex-1 flex flex-col items-center justify-center px-2 sm:px-4 py-1 sm:py-2 relative overflow-y-auto">
+{/* Center Table Surface */}
+<div className="flex-1 flex flex-col items-center px-2 sm:px-4 py-2 sm:py-3 relative overflow-y-auto">
 
-        {/* Table Felt Surface */}
-        <div className="w-full max-w-3xl min-h-[500px] sm:min-h-[570px] bg-gradient-to-b from-[#11241C] via-[#0E1C16] to-[#0A1410] border-2 border-[#263D31] ring-1 ring-[#D4AF37]/20 rounded-2xl sm:rounded-3xl p-3 sm:p-5 shadow-2xl relative flex flex-col items-center justify-center shadow-black/80 overflow-visible">
+  {/* =======================================================
+      CURRENT TURN STOPWATCH
+      Outside the table, top-center.
+  ======================================================== */}
+  {!isRoundOver &&
+    roomState.phase === 'PLAYING' &&
+    !roomState.awaitingFinalReview &&
+    roomState.currentTurnPlayerId && (
+      <div className="shrink-0 flex justify-center w-full mb-2 z-[60]">
+        <div className="flex items-center gap-2 px-4 py-2 rounded-xl bg-[#080D0B]/95 border border-[#D4AF37]/60 shadow-lg shadow-black/40 backdrop-blur-sm whitespace-nowrap">
 
-          {/* =======================================================
-              CURRENT TURN STOPWATCH
-              Informational only.
-              No countdown / no time limit / no automatic action.
-          ======================================================== */}
-          {!isRoundOver &&
-            roomState.phase === 'PLAYING' &&
-            roomState.currentTurnPlayerId && (
-              <div className="absolute top-3 left-1/2 -translate-x-1/2 z-[50]">
-                <div className="flex items-center gap-2 px-4 py-2 rounded-xl bg-[#080D0B]/95 border border-[#D4AF37]/60 shadow-lg shadow-black/40 backdrop-blur-sm whitespace-nowrap">
+          <Clock className="w-4 h-4 text-[#D4AF37]" />
 
-                  <Clock className="w-4 h-4 text-[#D4AF37]" />
+          <span className="text-[9px] sm:text-[11px] font-black uppercase tracking-wider text-[#A7B7AE]">
+            {isMyTurn
+              ? 'YOUR TURN'
+              : `${currentTurnPlayer?.name || 'PLAYER'}'S TURN`}
+          </span>
 
-                  <span className="text-[9px] sm:text-[11px] font-black uppercase tracking-wider text-[#A7B7AE]">
-                    {isMyTurn
-                      ? 'YOUR TURN'
-                      : `${currentTurnPlayer?.name || 'PLAYER'}'S TURN`}
-                  </span>
+          <span className="font-mono text-base sm:text-lg font-black text-[#F5F5F5] min-w-[55px] text-center tabular-nums">
+            {turnTimerText}
+          </span>
 
-                  <span className="font-mono text-base sm:text-lg font-black text-[#F5F5F5] min-w-[55px] text-center tabular-nums">
-                    {turnTimerText}
-                  </span>
-                </div>
-              </div>
-            )}
+        </div>
+      </div>
+    )}
 
+  {/* Table Felt Surface */}
+  <div className="w-full max-w-3xl min-h-[500px] sm:min-h-[570px] bg-gradient-to-b from-[#11241C] via-[#0E1C16] to-[#0A1410] border-2 border-[#263D31] ring-1 ring-[#D4AF37]/20 rounded-2xl sm:rounded-3xl p-3 sm:p-5 shadow-2xl relative flex flex-col items-center justify-center shadow-black/80 overflow-visible">
           {/* =======================================================
               Players Around The Table
           ======================================================== */}

@@ -148,6 +148,27 @@ async function startServer() {
 );
 
     socket.on(
+  'game:reshuffle',
+  (data: {
+    roomCode: string;
+    playerId: string;
+    selectedCardIds: string[];
+  }) => {
+    const result = roomManager.playerReshuffleRound(
+      data.roomCode,
+      data.playerId,
+      data.selectedCardIds
+    );
+
+    if (!result.success) {
+      socket.emit('game:error', {
+        message: result.error,
+      });
+    }
+  }
+);
+
+    socket.on(
       'game:discard',
       (data: { roomCode: string; playerId: string; cardId: string }) => {
         const result = roomManager.playerDiscardCard(
