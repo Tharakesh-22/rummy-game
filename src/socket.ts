@@ -65,9 +65,16 @@ export function joinRoomViaSocket(roomCode: string, playerName: string, playerId
   s.emit('room:join', { roomCode: roomCode.toUpperCase(), playerName, playerId });
 }
 
-export function addBotViaSocket(roomCode: string) {
+export function addBotViaSocket(
+  roomCode: string,
+  playerId: string
+) {
   const s = getSocket();
-  s.emit('room:add-bot', { roomCode });
+
+  s.emit('room:add-bot', {
+    roomCode,
+    playerId,
+  });
 }
 
 export function startRoomViaSocket(roomCode: string, playerId: string) {

@@ -20,6 +20,10 @@ export function getDeckCountForPlayerCount(playerCount: number): number {
  * Each card receives a guaranteed globally unique ID.
  */
 export function createDeck(playerCount: number, roundNumber: number = 1): Card[] {
+   const dealInstanceId =
+    `${Date.now()}-${Math.random()
+      .toString(36)
+      .substring(2, 10)}`;
   const deckCount = getDeckCountForPlayerCount(playerCount);
   const cards: Card[] = [];
 
@@ -28,7 +32,7 @@ export function createDeck(playerCount: number, roundNumber: number = 1): Card[]
     for (const suit of STANDARD_SUITS) {
       for (const rank of STANDARD_RANKS) {
         cards.push({
-          id: `r${roundNumber}-d${d}-${suit}-${rank}`,
+          id: `r${roundNumber}-deal${dealInstanceId}-d${d}-${suit}-${rank}`,
           suit,
           rank,
           deckIndex: d,
@@ -39,7 +43,7 @@ export function createDeck(playerCount: number, roundNumber: number = 1): Card[]
 
     // 1 printed Joker per deck
     cards.push({
-      id: `r${roundNumber}-d${d}-PJ-1`,
+      id: `r${roundNumber}-deal${dealInstanceId}-d${d}-PJ-1`,
       suit: 'JOKER',
       rank: 'JOKER',
       deckIndex: d,

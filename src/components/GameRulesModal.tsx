@@ -43,7 +43,7 @@ export const GameRulesModal: React.FC<GameRulesModalProps> = ({ onClose }) => {
                   <span className="font-bold text-[#FAFBFB]">Pure Natural Sequence</span>
                 </div>
                 <p className="text-xs text-[#C8D1CD] leading-relaxed mb-2">
-                  At least <strong>3 natural cards</strong> of the same suit in consecutive order. Must <strong>NOT</strong> contain any Joker (neither printed nor wild card).
+                  At least <strong>3 cards</strong> of the same suit in consecutive order using their <strong>actual printed ranks</strong>. A physical card that is currently the Wild Joker can still belong to a RUMMY if its printed rank and suit make the sequence natural. A Printed Joker can never be part of a RUMMY.
                 </p>
                 <div className="bg-[#070B09] p-2 rounded-lg font-mono text-xs text-[#52B788] border border-[#1A2620]">
                   Examples: 3♥ 4♥ 5♥ • 5♠ 6♠ 7♠ 8♠ • 2♦ 3♦ 4♦ 5♦ 6♦
@@ -59,10 +59,10 @@ export const GameRulesModal: React.FC<GameRulesModalProps> = ({ onClose }) => {
                   <span className="font-bold text-[#FAFBFB]">Sequence with Joker Substitute</span>
                 </div>
                 <p className="text-xs text-[#C8D1CD] leading-relaxed mb-2">
-                  A consecutive same-suit sequence containing a Joker that substitutes for a missing card. Must contain at least <strong>3 cards</strong> and at least <strong>two natural cards</strong> establishing the sequence.
+                  A Joker-assisted group that is <strong>not already a natural RUMMY</strong>. It contains at least one Joker that substitutes for a missing card. The normal form uses at least <strong>two natural cards</strong> of the same suit; the special 3-card form <strong>1 natural card + 2 Wild Jokers</strong> is also valid.
                 </p>
                 <div className="bg-[#070B09] p-2 rounded-lg font-mono text-xs text-[#6BA4D9] border border-[#1A2620]">
-                  Examples: 5♥ 6♥ + JOKER (Joker represents 7♥) • 8♠ + JOKER + 10♠ (Joker represents 9♠)
+                  Examples: 6♥ 7♥ + Printed Joker • 8♠ + Printed Joker + 10♠ • K♥ + Wild Joker + Wild Joker
                 </div>
               </div>
 
@@ -83,6 +83,43 @@ export const GameRulesModal: React.FC<GameRulesModalProps> = ({ onClose }) => {
               </div>
             </div>
           </div>
+
+          {/* Start-of-Round Reshuffle */}
+<div className="p-3.5 bg-[#0E1813] border border-[#D4AF37]/30 rounded-xl">
+  <h4 className="text-xs font-black uppercase tracking-wider text-[#D4AF37] mb-1">
+    Start-of-Round Reshuffle
+  </h4>
+
+  <ul className="list-disc list-inside space-y-1 text-xs text-[#C8D1CD]">
+    <li>
+      Before the first draw, discard, or drop of a round,
+      any eligible player may request a reshuffle regardless
+      of turn order.
+    </li>
+
+    <li>
+      The player must submit <strong>3 doubles</strong>
+      (6 cards) plus exactly <strong>1 qualifying Joker</strong>.
+    </li>
+
+    <li>
+      Open Joker mode: the qualifying Joker may be the
+      <strong> Printed Joker or the current Wild Joker</strong>.
+    </li>
+
+    <li>
+      Hidden Joker mode: only the
+      <strong> Printed Joker</strong> qualifies.
+      The hidden Wild Joker cannot be used.
+    </li>
+
+    <li>
+      After a successful reshuffle, the entire deck is
+      recreated, shuffled, and redealt to all active players.
+      The same round starts again with completely fresh cards.
+    </li>
+  </ul>
+</div>
 
           {/* Ace Sequence Rules */}
           <div className="p-3.5 bg-[#080D0B] border border-[#1C2822] rounded-xl">
@@ -112,10 +149,10 @@ export const GameRulesModal: React.FC<GameRulesModalProps> = ({ onClose }) => {
                 <strong>Round Winner:</strong> Receives exactly <strong>0 points</strong>.
               </p>
               <p>
-                <strong>Losing Players (CASE 1 - Missing RUMMY or SECONDS):</strong> If a player does NOT have BOTH at least one valid RUMMY and at least one valid SECONDS, they receive the full penalty of <strong>80 points</strong>!
+                <strong>Losing Players (CASE 1 - Missing required sequences):</strong> A player needs at least one valid <strong>RUMMY</strong> and a second sequence. The second sequence may be a valid <strong>SECONDS</strong> or a <strong>second RUMMY</strong>. If this requirement is not met, they receive <strong>80 points</strong>.
               </p>
               <p>
-                <strong>Losing Players (CASE 2 - Has both RUMMY &amp; SECONDS):</strong> Only the point values of remaining ungrouped/invalid cards are added to their score.
+                <strong>Losing Players (CASE 2 - Has both required sequences):</strong> When the player has at least one RUMMY plus either a SECONDS or a second RUMMY, only the point values of remaining ungrouped/invalid cards are added to their score.
               </p>
               <p>
   <strong>Perfect 13-card grouping:</strong> If a non-winning player has all

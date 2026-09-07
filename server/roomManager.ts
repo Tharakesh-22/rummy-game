@@ -158,95 +158,222 @@ export class RoomManager {
   }
 
   public joinRoom(
-    roomCode: string,
-    playerName: string,
-    playerId: string,
-    socketId: string
-  ): { success: boolean; error?: string; player?: Player } {
-    const room = this.rooms.get(roomCode.toUpperCase());
-    if (!room) {
-      return { success: false, error: 'Room not found. Please check the room code.' };
+  roomCode: string,
+  playerName: string,
+  playerId: string,
+  socketId: string
+): { success: boolean; error?: string; player?: Player } {
+  const room = this.rooms.get(roomCode.toUpperCase());
+
+  if (!room) {
+    return {
+      success: false,
+      error: 'Room not found. Please check the room code.',
+    };
+  }
+
+  // Check if player is reconnecting
+  const existingPlayer = room.players.find(
+    (p) => p.id === playerId
+  );
+
+  if (existingPlayer) {
+    // Do not allow two sockets to control the same player.
+    if (
+      existingPlayer.connected &&
+      existingPlayer.socketId &&
+      existingPlayer.socketId !== socketId
+    ) {
+      return {
+        success: false,
+        error:
+          'This player is already connected to the room.',
+      };
     }
 
-    // Check if player is reconnecting
-    const existingPlayer = room.players.find((p) => p.id === playerId);
-    if (existingPlayer) {
-      existingPlayer.socketId = socketId;
-      existingPlayer.connected = true;
-      this.socketToPlayer.set(socketId, { roomCode: room.roomCode, playerId });
-      this.broadcastRoomState(room.roomCode);
-      return { success: true, player: existingPlayer };
+    // Remove the old socket mapping when reconnecting.
+    if (
+      existingPlayer.socketId &&
+      existingPlayer.socketId !== socketId
+    ) {
+      this.socketToPlayer.delete(
+        existingPlayer.socketId
+      );
     }
 
-    // New player joining
-    if (room.phase !== 'LOBBY') {
-      return { success: false, error: 'Game is already in progress.' };
-    }
+    existingPlayer.socketId = socketId;
+    existingPlayer.connected = true;
 
-    if (room.players.length >= room.settings.maxPlayers) {
-      return { success: false, error: 'Room is already full.' };
-    }
-
-    const newPlayer: Player = {
-      id: playerId,
+    this.socketToPlayer.set(
       socketId,
-      name: playerName.trim() || `Player ${room.players.length + 1}`,
-      isHost: room.players.length === 0,
-      isBot: false,
-      connected: true,
-      cards: [],
-      cardCount: 0,
-      totalPoints: 0,
-      status: 'ACTIVE',
-      hasDrawn: false,
-      turnsTakenThisRound: 0,
-      hasDroppedThisRound: false,
-    };
+      {
+        roomCode: room.roomCode,
+        playerId,
+      }
+    );
 
-    room.players.push(newPlayer);
-    this.socketToPlayer.set(socketId, { roomCode: room.roomCode, playerId });
-
-    this.addSystemMessage(room, `${newPlayer.name} joined the room.`);
     this.broadcastRoomState(room.roomCode);
 
-    return { success: true, player: newPlayer };
+    return {
+      success: true,
+      player: existingPlayer,
+    };
   }
 
-  public addBot(roomCode: string): { success: boolean; error?: string } {
-    const room = this.rooms.get(roomCode);
-    if (!room) return { success: false, error: 'Room not found' };
-    if (room.phase !== 'LOBBY') return { success: false, error: 'Cannot add bots during game' };
-    if (room.players.length >= room.settings.maxPlayers) {
-      return { success: false, error: 'Room is full' };
+  // New player joining
+  if (room.phase !== 'LOBBY') {
+    return {
+      success: false,
+      error: 'Game is already in progress.',
+    };
+  }
+
+  if (
+    room.players.length >=
+    room.settings.maxPlayers
+  ) {
+    return {
+      success: false,
+      error: 'Room is already full.',
+    };
+  }
+
+  const newPlayer: Player = {
+    id: playerId,
+    socketId,
+    name:
+      playerName.trim() ||
+      `Player ${room.players.length + 1}`,
+    isHost: room.players.length === 0,
+    isBot: false,
+    connected: true,
+    cards: [],
+    cardCount: 0,
+    totalPoints: 0,
+    status: 'ACTIVE',
+    hasDrawn: false,
+    turnsTakenThisRound: 0,
+    hasDroppedThisRound: false,
+  };
+
+  room.players.push(newPlayer);
+
+  this.socketToPlayer.set(
+    socketId,
+    {
+      roomCode: room.roomCode,
+      playerId,
     }
+  );
 
-    const botNames = ['Arun AI', 'Karthik AI', 'Rahul AI', 'Priya AI', 'Vikram AI'];
-    const usedNames = new Set(room.players.map((p) => p.name));
-    const availableName =
-      botNames.find((n) => !usedNames.has(n)) || `Bot ${room.players.length + 1}`;
+  this.addSystemMessage(
+    room,
+    `${newPlayer.name} joined the room.`
+  );
 
-    const botId = `bot-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`;
-    const botPlayer: Player = {
-      id: botId,
-      socketId: '',
-      name: availableName,
-      isHost: false,
-      isBot: true,
-      connected: true,
-      cards: [],
-      cardCount: 0,
-      totalPoints: 0,
-      status: 'ACTIVE',
-      hasDrawn: false,
-      turnsTakenThisRound: 0,
-      hasDroppedThisRound: false,
+  this.broadcastRoomState(room.roomCode);
+
+  return {
+    success: true,
+    player: newPlayer,
+  };
+}
+
+  public addBot(
+  roomCode: string,
+  requestingPlayerId: string
+): { success: boolean; error?: string } {
+  const room = this.rooms.get(roomCode.toUpperCase());
+
+  if (!room) {
+    return {
+      success: false,
+      error: 'Room not found',
     };
-
-    room.players.push(botPlayer);
-    this.addSystemMessage(room, `${botPlayer.name} joined the table.`);
-    this.broadcastRoomState(room.roomCode);
-    return { success: true };
   }
+
+  if (room.phase !== 'LOBBY') {
+    return {
+      success: false,
+      error: 'Cannot add bots during game',
+    };
+  }
+
+  const requester = room.players.find(
+    (p) => p.id === requestingPlayerId
+  );
+
+  if (!requester || !requester.isHost) {
+    return {
+      success: false,
+      error: 'Only the room host can add AI players.',
+    };
+  }
+
+  if (
+    room.players.length >=
+    room.settings.maxPlayers
+  ) {
+    return {
+      success: false,
+      error: 'Room is full',
+    };
+  }
+
+  const botNames = [
+    'Arun AI',
+    'Karthik AI',
+    'Rahul AI',
+    'Priya AI',
+    'Vikram AI',
+  ];
+
+  const usedNames = new Set(
+    room.players.map((p) => p.name)
+  );
+
+  const availableName =
+    botNames.find(
+      (n) => !usedNames.has(n)
+    ) ||
+    `Bot ${room.players.length + 1}`;
+
+  const botId =
+    `bot-${Date.now()}-${Math.random()
+      .toString(36)
+      .substring(2, 6)}`;
+
+  const botPlayer: Player = {
+    id: botId,
+    socketId: '',
+    name: availableName,
+    isHost: false,
+    isBot: true,
+    connected: true,
+    cards: [],
+    cardCount: 0,
+    totalPoints: 0,
+    status: 'ACTIVE',
+    hasDrawn: false,
+    turnsTakenThisRound: 0,
+    hasDroppedThisRound: false,
+  };
+
+  room.players.push(botPlayer);
+
+  this.addSystemMessage(
+    room,
+    `${botPlayer.name} joined the table.`
+  );
+
+  this.broadcastRoomState(
+    room.roomCode
+  );
+
+  return {
+    success: true,
+  };
+}
 
   public removePlayer(roomCode: string, playerId: string): boolean {
     const room = this.rooms.get(roomCode);
@@ -257,6 +384,12 @@ export class RoomManager {
       if (idx !== -1) {
         const removed = room.players[idx];
         room.players.splice(idx, 1);
+        if (removed.socketId) {
+  this.socketToPlayer.delete(
+    removed.socketId
+  );
+}
+
         if (removed.isHost && room.players.length > 0) {
           room.players[0].isHost = true;
         }
@@ -268,21 +401,281 @@ export class RoomManager {
     return false;
   }
 
-  public handleDisconnect(socketId: string) {
-    const info = this.socketToPlayer.get(socketId);
-    if (!info) return;
+  public getAuthenticatedPlayerId(
+  socketId: string,
+  roomCode: string
+): string | null {
+  const info = this.socketToPlayer.get(socketId);
 
-    const { roomCode, playerId } = info;
-    const room = this.rooms.get(roomCode);
-    if (!room) return;
+  if (
+    !info ||
+    info.roomCode !== roomCode.toUpperCase()
+  ) {
+    return null;
+  }
 
-    const player = room.players.find((p) => p.id === playerId);
-    if (player) {
-      player.connected = false;
-      this.addSystemMessage(room, `${player.name} got disconnected.`);
-      this.broadcastRoomState(roomCode);
+  const room = this.rooms.get(info.roomCode);
+
+  if (!room) {
+    return null;
+  }
+
+  const player = room.players.find(
+    (p) => p.id === info.playerId
+  );
+
+  if (
+    !player ||
+    player.socketId !== socketId ||
+    !player.connected
+  ) {
+    return null;
+  }
+
+  return player.id;
+}
+
+public unbindSocket(socketId: string): void {
+  this.socketToPlayer.delete(socketId);
+}
+
+private markPlayerAsDisconnectedForFinalReview(
+  room: ServerRoom,
+  player: Player
+): void {
+  if (!room.finalReviewState) {
+    return;
+  }
+
+  const reviewState = room.finalReviewState;
+
+  if (
+    !reviewState.reviewingPlayerIds.includes(player.id)
+  ) {
+    return;
+  }
+
+  if (
+    reviewState.completedPlayerIds.includes(player.id)
+  ) {
+    return;
+  }
+
+  reviewState.playerDecisions[player.id] = {
+    playerId: player.id,
+    playerName: player.name,
+    canGroup: false,
+    submittedGroups: [],
+    ungroupedCards: [...player.cards],
+    combinations: [],
+    hasRummy: false,
+    hasSeconds: false,
+    calculatedPoints: 80,
+    reason:
+      'Disconnected during final review — 80 points',
+    status: 'DECLINED',
+  };
+
+  if (!room.finalHandSubmissions) {
+    room.finalHandSubmissions = new Map();
+  }
+
+  room.finalHandSubmissions.set(player.id, {
+    groups: [],
+    ungroupedCardIds: player.cards.map(
+      (c) => c.id
+    ),
+    couldNotGroup: true,
+  });
+
+  reviewState.completedPlayerIds.push(player.id);
+}
+
+private getConnectedEligiblePlayers(
+  room: ServerRoom
+): Player[] {
+  return room.players.filter(
+    (p) =>
+      p.status === 'ACTIVE' &&
+      p.connected &&
+      !p.hasDroppedThisRound
+  );
+}
+
+private finalizeForConnectedSurvivor(
+  room: ServerRoom
+): boolean {
+  const survivors =
+    this.getConnectedEligiblePlayers(room);
+
+  if (survivors.length !== 1) {
+    return false;
+  }
+
+  const survivor = survivors[0];
+
+  if (!room.finalHandSubmissions) {
+    room.finalHandSubmissions = new Map();
+  }
+
+  // Disconnected active players that are not dropped
+  // receive the authoritative 80-point penalty.
+  for (const player of room.players) {
+    if (
+      player.id !== survivor.id &&
+      player.status === 'ACTIVE' &&
+      !player.connected &&
+      !player.hasDroppedThisRound
+    ) {
+      room.finalHandSubmissions.set(
+        player.id,
+        {
+          groups: [],
+          ungroupedCardIds:
+            player.cards.map((c) => c.id),
+          couldNotGroup: true,
+        }
+      );
     }
   }
+
+  if (room.finalReviewState) {
+    for (
+      const playerId of
+      room.finalReviewState.reviewingPlayerIds
+    ) {
+      const player = room.players.find(
+        (p) => p.id === playerId
+      );
+
+      if (
+        player &&
+        player.id !== survivor.id &&
+        !player.connected
+      ) {
+        this.markPlayerAsDisconnectedForFinalReview(
+          room,
+          player
+        );
+      }
+    }
+  }
+
+  this.finalizeRoundScoring(
+    room,
+    survivor.id,
+    room.finalReviewState?.closingCard
+  );
+
+  // One connected, non-dropped survivor means the
+  // match is finished.
+  if (room.roundResult) {
+    room.roundResult.finalWinnerId =
+      survivor.id;
+
+    room.phase = 'MATCH_OVER';
+  }
+
+  return true;
+}
+
+  public handleDisconnect(socketId: string) {
+  const info =
+    this.socketToPlayer.get(socketId);
+
+  if (!info) {
+    return;
+  }
+
+  const { roomCode, playerId } = info;
+
+  const room =
+    this.rooms.get(roomCode);
+
+  if (!room) {
+    this.socketToPlayer.delete(socketId);
+    return;
+  }
+
+  const player =
+    room.players.find(
+      (p) => p.id === playerId
+    );
+
+  // Ignore stale socket disconnects after the player
+  // has already reconnected using a newer socket.
+  if (
+    !player ||
+    player.socketId !== socketId
+  ) {
+    this.socketToPlayer.delete(socketId);
+    return;
+  }
+
+  player.connected = false;
+
+  this.socketToPlayer.delete(socketId);
+
+  this.addSystemMessage(
+    room,
+    `${player.name} got disconnected.`
+  );
+
+  // -------------------------------
+  // NORMAL PLAY
+  // -------------------------------
+  if (room.phase === 'PLAYING') {
+    // If only one connected non-dropped active
+    // player remains, that player wins.
+    if (
+      this.finalizeForConnectedSurvivor(room)
+    ) {
+      this.broadcastRoomState(roomCode);
+      return;
+    }
+
+    // If the disconnected player had the current
+    // turn, skip them and move to the next
+    // connected active player.
+    const currentPlayer =
+      room.players[room.activePlayerIndex];
+
+    if (
+      currentPlayer?.id === player.id
+    ) {
+      this.advanceTurn(room);
+      this.checkTriggerBotTurn(room);
+    }
+
+    this.broadcastRoomState(roomCode);
+    return;
+  }
+
+  // -------------------------------
+  // FINAL REVIEW
+  // -------------------------------
+  if (
+    room.awaitingFinalReview &&
+    room.finalReviewState
+  ) {
+    this.markPlayerAsDisconnectedForFinalReview(
+      room,
+      player
+    );
+
+    // If only one connected non-dropped player
+    // remains, immediately finish the match.
+    if (
+      !this.finalizeForConnectedSurvivor(room)
+    ) {
+      // Otherwise automatically process the
+      // disconnected review and continue.
+      this.processReviewQueue(room);
+    }
+  }
+
+  this.broadcastRoomState(roomCode);
+}
 
   public startGame(roomCode: string, requestingPlayerId: string): { success: boolean; error?: string } {
     const room = this.rooms.get(roomCode);
@@ -333,6 +726,22 @@ export class RoomManager {
     const room = this.rooms.get(roomCode.toUpperCase());
     if (!room) return { success: false, error: 'Room not found' };
     if (room.phase !== 'TURN_ORDER') return { success: false, error: 'Not in turn order selection' };
+    const host = room.players.find(
+  (p) =>
+    p.isHost &&
+    p.status === 'ACTIVE'
+);
+
+if (
+  !host ||
+  host.id !== requestingPlayerId
+) {
+  return {
+    success: false,
+    error:
+      'Only the room host can continue from turn order.',
+  };
+}
 
     if (room.turnOrderTimer) {
       clearTimeout(room.turnOrderTimer);
@@ -625,7 +1034,7 @@ export class RoomManager {
     const room = this.rooms.get(roomCode);
     if (!room) return { success: false, error: 'Room not found' };
     if (room.phase !== 'PLAYING') return { success: false, error: 'Game not currently active' };
-    room.reshuffleWindowOpen = false;
+    
     const currentPlayer = room.players[room.activePlayerIndex];
     if (!currentPlayer || currentPlayer.id !== playerId) {
       return { success: false, error: 'Not your turn' };
@@ -738,6 +1147,7 @@ if (room.drawPile.length === 0) {
     if (!drawnCard) {
       return { success: false, error: 'Failed to draw card' };
     }
+    room.reshuffleWindowOpen = false;
 
     // Add drawn card to authoritative hand
     currentPlayer.cards.push(drawnCard);
@@ -2320,7 +2730,12 @@ if (!validation.valid || !validation.cards) {
       orderIndex = (orderIndex + 1) % room.roundTurnOrder.length;
       const candidateId = room.roundTurnOrder[orderIndex];
       const p = room.players.find((pl) => pl.id === candidateId);
-      if (p && p.status === 'ACTIVE' && !p.hasDroppedThisRound) {
+      if (
+  p &&
+  p.status === 'ACTIVE' &&
+  p.connected &&
+  !p.hasDroppedThisRound
+) {
         nextPlayerId = candidateId;
         break;
       }

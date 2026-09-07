@@ -103,17 +103,16 @@ export function runTurnOrderMiniGame(
       rankValue,
       originalIndex: idx,
       // Tie breaker salt for deterministic order if two players draw the same rank (e.g. K♠ and K♥)
-      tieBreaker: Math.random(),
     };
   });
 
   // 4. Sort highest rank to lowest rank (with deterministic tie break)
   rawEntries.sort((a, b) => {
-    if (b.rankValue !== a.rankValue) {
-      return b.rankValue - a.rankValue;
-    }
-    return a.tieBreaker - b.tieBreaker;
-  });
+  return compareTurnOrderCards(
+    b.card,
+    a.card
+  );
+});
 
   // 5. Build final entries
   const entries: TurnOrderEntry[] = rawEntries.map((e, idx) => ({

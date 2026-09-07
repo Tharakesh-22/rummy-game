@@ -200,7 +200,7 @@ export default function App() {
 
   const handleAddBot = () => {
     if (!roomState) return;
-    addBotViaSocket(roomState.roomCode);
+    addBotViaSocket(roomState.roomCode,myPlayerId);
   };
 
   const handleStartGame = () => {

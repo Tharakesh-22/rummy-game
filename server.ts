@@ -3,6 +3,7 @@ import http from 'http';
 import path from 'path';
 import { Server as SocketIOServer } from 'socket.io';
 import { createServer as createViteServer } from 'vite';
+
 import { RoomManager } from './server/roomManager';
 import { runAutomatedTests } from './src/game/tests';
 import { GameSettings } from './src/game/types';
@@ -14,7 +15,10 @@ async function startServer() {
 
   app.use(express.json());
 
-  // Socket.IO Server configuration with CORS support
+  // ============================================================
+  // SOCKET.IO SERVER
+  // ============================================================
+
   const io = new SocketIOServer(server, {
     cors: {
       origin: '*',
@@ -25,14 +29,21 @@ async function startServer() {
 
   const roomManager = new RoomManager(io);
 
-  // API Routes
-  app.get('/api/health', (req, res) => {
-    res.json({ status: 'ok', timestamp: Date.now() });
+  // ============================================================
+  // API ROUTES
+  // ============================================================
+
+  app.get('/api/health', (_req, res) => {
+    res.json({
+      status: 'ok',
+      timestamp: Date.now(),
+    });
   });
 
-  app.get('/api/run-tests', (req, res) => {
+  app.get('/api/run-tests', (_req, res) => {
     const testResults = runAutomatedTests();
     const passedCount = testResults.filter((t) => t.passed).length;
+
     res.json({
       total: testResults.length,
       passed: passedCount,
@@ -48,139 +59,520 @@ async function startServer() {
         playerId: string;
         settings: GameSettings;
       };
+
       if (!hostName || !playerId) {
-        return res.status(400).json({ error: 'hostName and playerId are required' });
+        return res.status(400).json({
+          error: 'hostName and playerId are required',
+        });
       }
-      const result = roomManager.createRoom(hostName, playerId, settings);
-      res.json(result);
+
+      const result = roomManager.createRoom(
+        hostName,
+        playerId,
+        settings
+      );
+
+      return res.json(result);
     } catch (err: any) {
-      res.status(500).json({ error: err.message });
+      return res.status(500).json({
+        error: err?.message || 'Failed to create room',
+      });
     }
   });
 
-  // Socket.IO Event Handlers
+  // ============================================================
+  // SOCKET.IO EVENT HANDLERS
+  // ============================================================
+
   io.on('connection', (socket) => {
+    console.log(`[socket] Connected: ${socket.id}`);
+
+    // ==========================================================
+    // AUTHENTICATION HELPER
+    // ==========================================================
+    //
+    // The client may send a playerId with an event, but that ID
+    // is NEVER trusted by itself.
+    //
+    // RoomManager maintains the authoritative socket -> player
+    // association. Every protected event checks that association.
+    // ==========================================================
+
+    const requireAuthenticatedPlayer = (
+      roomCode: string,
+      claimedPlayerId?: string
+    ): string | null => {
+      const normalizedRoomCode = roomCode.toUpperCase();
+
+      const authenticatedPlayerId =
+        roomManager.getAuthenticatedPlayerId(
+          socket.id,
+          normalizedRoomCode
+        );
+
+      if (!authenticatedPlayerId) {
+        socket.emit('game:error', {
+          message:
+            'Your socket is not authenticated for this room.',
+        });
+
+        return null;
+      }
+
+      if (
+        claimedPlayerId &&
+        claimedPlayerId !== authenticatedPlayerId
+      ) {
+        socket.emit('game:error', {
+          message:
+            'Player identity does not match this socket.',
+        });
+
+        return null;
+      }
+
+      return authenticatedPlayerId;
+    };
+
+    // ==========================================================
+    // ROOM JOIN
+    // ==========================================================
+
     socket.on(
       'room:join',
-      (data: { roomCode: string; playerName: string; playerId: string }) => {
-        const normalizedCode = data.roomCode.toUpperCase();
-        socket.join(normalizedCode);
-        const result = roomManager.joinRoom(
-          normalizedCode,
-          data.playerName,
-          data.playerId,
-          socket.id
-        );
-        if (!result.success) {
-          socket.emit('room:error', { message: result.error });
+      (data: {
+        roomCode: string;
+        playerName: string;
+        playerId: string;
+      }) => {
+        try {
+          const normalizedCode =
+            data.roomCode.trim().toUpperCase();
+
+          if (!normalizedCode) {
+            socket.emit('room:error', {
+              message: 'Room code is required.',
+            });
+            return;
+          }
+
+          if (!data.playerName?.trim()) {
+            socket.emit('room:error', {
+              message: 'Player name is required.',
+            });
+            return;
+          }
+
+          if (!data.playerId?.trim()) {
+            socket.emit('room:error', {
+              message: 'Player ID is required.',
+            });
+            return;
+          }
+
+          // IMPORTANT:
+          // Register/validate the player with RoomManager FIRST.
+          //
+          // Only after successful server-side validation do we
+          // allow the socket to join the Socket.IO room.
+          const result = roomManager.joinRoom(
+            normalizedCode,
+            data.playerName.trim(),
+            data.playerId,
+            socket.id
+          );
+
+          if (!result.success) {
+            socket.emit('room:error', {
+              message: result.error,
+            });
+            return;
+          }
+
+          socket.join(normalizedCode);
+
+          console.log(
+            `[socket] Player ${data.playerId} joined room ${normalizedCode}`
+          );
+        } catch (err: any) {
+          console.error('[room:join] Error:', err);
+
+          socket.emit('room:error', {
+            message:
+              err?.message || 'Failed to join room.',
+          });
         }
       }
     );
+
+    // ==========================================================
+    // ROOM CREATE
+    // ==========================================================
 
     socket.on(
       'room:create',
-      (data: { hostName: string; playerId: string; settings: GameSettings }) => {
-        const created = roomManager.createRoom(
-          data.hostName,
-          data.playerId,
-          data.settings
-        );
-        socket.join(created.roomCode);
-        roomManager.joinRoom(created.roomCode, data.hostName, data.playerId, socket.id);
-        socket.emit('room:created', { roomCode: created.roomCode });
+      (data: {
+        hostName: string;
+        playerId: string;
+        settings: GameSettings;
+      }) => {
+        try {
+          if (!data.hostName?.trim()) {
+            socket.emit('room:error', {
+              message: 'Host name is required.',
+            });
+            return;
+          }
+
+          if (!data.playerId?.trim()) {
+            socket.emit('room:error', {
+              message: 'Player ID is required.',
+            });
+            return;
+          }
+
+          const created = roomManager.createRoom(
+            data.hostName.trim(),
+            data.playerId,
+            data.settings
+          );
+
+          // IMPORTANT:
+          // Register this socket with the newly-created player
+          // before joining the Socket.IO room.
+          const joinResult = roomManager.joinRoom(
+            created.roomCode,
+            data.hostName.trim(),
+            data.playerId,
+            socket.id
+          );
+
+          if (!joinResult.success) {
+            socket.emit('room:error', {
+              message:
+                joinResult.error ||
+                'Failed to register host in room.',
+            });
+            return;
+          }
+
+          socket.join(created.roomCode);
+
+          socket.emit('room:created', {
+            roomCode: created.roomCode,
+          });
+
+          console.log(
+            `[socket] Room created: ${created.roomCode} by ${data.playerId}`
+          );
+        } catch (err: any) {
+          console.error('[room:create] Error:', err);
+
+          socket.emit('room:error', {
+            message:
+              err?.message || 'Failed to create room.',
+          });
+        }
       }
     );
 
-    socket.on('room:add-bot', (data: { roomCode: string }) => {
-      const result = roomManager.addBot(data.roomCode);
-      if (!result.success) {
-        socket.emit('room:error', { message: result.error });
-      }
-    });
+    // ==========================================================
+    // ADD BOT
+    // ==========================================================
 
-    socket.on('room:start', (data: { roomCode: string; playerId: string }) => {
-      const result = roomManager.startGame(data.roomCode, data.playerId);
-      if (!result.success) {
-        socket.emit('room:error', { message: result.error });
-      }
-    });
+    socket.on(
+      'room:add-bot',
+      (data: {
+        roomCode: string;
+        playerId: string;
+      }) => {
+        const playerId =
+          requireAuthenticatedPlayer(
+            data.roomCode,
+            data.playerId
+          );
 
-    const handleStartNextRound = (data: { roomCode: string; playerId: string }) => {
-      const result = roomManager.startNextRound(data.roomCode, data.playerId);
+        if (!playerId) {
+          return;
+        }
+
+        const result = roomManager.addBot(
+          data.roomCode,
+          playerId
+        );
+
+        if (!result.success) {
+          socket.emit('room:error', {
+            message: result.error,
+          });
+        }
+      }
+    );
+
+    // ==========================================================
+    // START GAME
+    // ==========================================================
+
+    socket.on(
+      'room:start',
+      (data: {
+        roomCode: string;
+        playerId: string;
+      }) => {
+        const playerId =
+          requireAuthenticatedPlayer(
+            data.roomCode,
+            data.playerId
+          );
+
+        if (!playerId) {
+          return;
+        }
+
+        const result = roomManager.startGame(
+          data.roomCode,
+          playerId
+        );
+
+        if (!result.success) {
+          socket.emit('room:error', {
+            message: result.error,
+          });
+        }
+      }
+    );
+
+    // ==========================================================
+    // START NEXT ROUND
+    // ==========================================================
+    //
+    // IMPORTANT:
+    // This listener MUST be registered independently.
+    //
+    // It must NOT be inside room:start.
+    // ==========================================================
+
+    const handleStartNextRound = (
+      data: {
+        roomCode: string;
+        playerId: string;
+      }
+    ) => {
+      const playerId =
+        requireAuthenticatedPlayer(
+          data.roomCode,
+          data.playerId
+        );
+
+      if (!playerId) {
+        return;
+      }
+
+      const result = roomManager.startNextRound(
+        data.roomCode,
+        playerId
+      );
+
       if (!result.success) {
-        socket.emit('room:error', { message: result.error });
-        socket.emit('game:error', { message: result.error });
+        socket.emit('room:error', {
+          message: result.error,
+        });
       }
     };
 
-    socket.on('room:start-next-round', handleStartNextRound);
-    
-    socket.on('game:start-next-round', handleStartNextRound);
+    socket.on(
+      'room:start-next-round',
+      handleStartNextRound
+    );
 
-    socket.on('room:leave', (data: { roomCode: string; playerId: string }) => {
-      roomManager.removePlayer(data.roomCode, data.playerId);
-    });
+    socket.on(
+      'game:start-next-round',
+      handleStartNextRound
+    );
+
+    // ==========================================================
+    // LEAVE ROOM
+    // ==========================================================
+
+    socket.on(
+      'room:leave',
+      (data: {
+        roomCode: string;
+        playerId: string;
+      }) => {
+        const playerId =
+          requireAuthenticatedPlayer(
+            data.roomCode,
+            data.playerId
+          );
+
+        if (!playerId) {
+          return;
+        }
+
+        const normalizedCode =
+          data.roomCode.toUpperCase();
+
+        roomManager.removePlayer(
+          normalizedCode,
+          playerId
+        );
+
+        socket.leave(normalizedCode);
+
+        console.log(
+          `[socket] Player ${playerId} left room ${normalizedCode}`
+        );
+      }
+    );
+
+    // ==========================================================
+    // DRAW CARD
+    // ==========================================================
 
     socket.on(
       'game:draw',
-      (data: { roomCode: string; playerId: string; pile: 'closed' | 'open'; handCardIds?: string[] }) => {
-        const result = roomManager.playerDrawCard(data.roomCode, data.playerId, data.pile, data.handCardIds);
+      (data: {
+        roomCode: string;
+        playerId: string;
+        pile: 'closed' | 'open';
+        handCardIds?: string[];
+      }) => {
+        const playerId =
+          requireAuthenticatedPlayer(
+            data.roomCode,
+            data.playerId
+          );
+
+        if (!playerId) {
+          return;
+        }
+
+        const result =
+          roomManager.playerDrawCard(
+            data.roomCode,
+            playerId,
+            data.pile,
+            data.handCardIds
+          );
+
         if (!result.success) {
-          socket.emit('game:error', { message: result.error });
+          socket.emit('game:error', {
+            message: result.error,
+          });
         }
       }
     );
 
-    socket.on(
-  'game:drop',
-  (data: { roomCode: string; playerId: string }) => {
-    const result = roomManager.playerDrop(
-      data.roomCode,
-      data.playerId
-    );
-
-    if (!result.success) {
-      socket.emit('game:error', {
-        message: result.error,
-      });
-    }
-  }
-);
+    // ==========================================================
+    // DROP
+    // ==========================================================
 
     socket.on(
-  'game:reshuffle',
-  (data: {
-    roomCode: string;
-    playerId: string;
-    selectedCardIds: string[];
-  }) => {
-    const result = roomManager.playerReshuffleRound(
-      data.roomCode,
-      data.playerId,
-      data.selectedCardIds
+      'game:drop',
+      (data: {
+        roomCode: string;
+        playerId: string;
+      }) => {
+        const playerId =
+          requireAuthenticatedPlayer(
+            data.roomCode,
+            data.playerId
+          );
+
+        if (!playerId) {
+          return;
+        }
+
+        const result =
+          roomManager.playerDrop(
+            data.roomCode,
+            playerId
+          );
+
+        if (!result.success) {
+          socket.emit('game:error', {
+            message: result.error,
+          });
+        }
+      }
     );
 
-    if (!result.success) {
-      socket.emit('game:error', {
-        message: result.error,
-      });
-    }
-  }
-);
+    // ==========================================================
+    // RESHUFFLE
+    // ==========================================================
+
+    socket.on(
+      'game:reshuffle',
+      (data: {
+        roomCode: string;
+        playerId: string;
+        selectedCardIds: string[];
+      }) => {
+        const playerId =
+          requireAuthenticatedPlayer(
+            data.roomCode,
+            data.playerId
+          );
+
+        if (!playerId) {
+          return;
+        }
+
+        const result =
+          roomManager.playerReshuffleRound(
+            data.roomCode,
+            playerId,
+            data.selectedCardIds
+          );
+
+        if (!result.success) {
+          socket.emit('game:error', {
+            message: result.error,
+          });
+        }
+      }
+    );
+
+    // ==========================================================
+    // DISCARD
+    // ==========================================================
 
     socket.on(
       'game:discard',
-      (data: { roomCode: string; playerId: string; cardId: string }) => {
-        const result = roomManager.playerDiscardCard(
-          data.roomCode,
-          data.playerId,
-          data.cardId
-        );
+      (data: {
+        roomCode: string;
+        playerId: string;
+        cardId: string;
+      }) => {
+        const playerId =
+          requireAuthenticatedPlayer(
+            data.roomCode,
+            data.playerId
+          );
+
+        if (!playerId) {
+          return;
+        }
+
+        const result =
+          roomManager.playerDiscardCard(
+            data.roomCode,
+            playerId,
+            data.cardId
+          );
+
         if (!result.success) {
-          socket.emit('game:error', { message: result.error });
+          socket.emit('game:error', {
+            message: result.error,
+          });
         }
       }
     );
+
+    // ==========================================================
+    // DECLARE
+    // ==========================================================
 
     socket.on(
       'game:declare',
@@ -191,18 +583,40 @@ async function startServer() {
         closingCardId?: string;
         customGroups?: string[][];
       }) => {
-        const cardId = data.closingCardId || data.finishCardId || '';
-        const result = roomManager.playerDeclare(
-          data.roomCode,
-          data.playerId,
-          cardId,
-          data.customGroups
-        );
+        const playerId =
+          requireAuthenticatedPlayer(
+            data.roomCode,
+            data.playerId
+          );
+
+        if (!playerId) {
+          return;
+        }
+
+        const cardId =
+          data.closingCardId ||
+          data.finishCardId ||
+          '';
+
+        const result =
+          roomManager.playerDeclare(
+            data.roomCode,
+            playerId,
+            cardId,
+            data.customGroups
+          );
+
         if (!result.success) {
-          socket.emit('game:error', { message: result.error });
+          socket.emit('game:error', {
+            message: result.error,
+          });
         }
       }
     );
+
+    // ==========================================================
+    // SUBMIT FINAL HAND
+    // ==========================================================
 
     socket.on(
       'game:submitFinalHand',
@@ -213,87 +627,277 @@ async function startServer() {
         groups?: any[];
         ungroupedCardIds?: string[];
       }) => {
-        const result = roomManager.playerSubmitFinalHand(
-          data.roomCode,
-          data.playerId,
-          data.canGroup !== false,
-          data.groups,
-          data.ungroupedCardIds
-        );
+        const playerId =
+          requireAuthenticatedPlayer(
+            data.roomCode,
+            data.playerId
+          );
+
+        if (!playerId) {
+          return;
+        }
+
+        const result =
+          roomManager.playerSubmitFinalHand(
+            data.roomCode,
+            playerId,
+            data.canGroup !== false,
+            data.groups,
+            data.ungroupedCardIds
+          );
+
         if (!result.success) {
-          socket.emit('game:error', { message: result.error });
+          socket.emit('game:error', {
+            message: result.error,
+          });
         }
       }
     );
 
+    // ==========================================================
+    // UPDATE GROUPS
+    // ==========================================================
+
     socket.on(
       'game:updateGroups',
-      (data: { roomCode: string; playerId: string; groups: string[][] }) => {
-        roomManager.playerUpdateGroups(data.roomCode, data.playerId, data.groups);
+      (data: {
+        roomCode: string;
+        playerId: string;
+        groups: string[][];
+      }) => {
+        const playerId =
+          requireAuthenticatedPlayer(
+            data.roomCode,
+            data.playerId
+          );
+
+        if (!playerId) {
+          return;
+        }
+
+        roomManager.playerUpdateGroups(
+          data.roomCode,
+          playerId,
+          data.groups
+        );
       }
     );
 
-    socket.on('chat:send', (data: { roomCode: string; senderId: string; text: string }) => {
-      roomManager.addChatMessage(data.roomCode, data.senderId, data.text);
-    });
+    // ==========================================================
+    // CHAT
+    // ==========================================================
 
-    const handleRevealHiddenJoker = (data: {
-      roomCode: string;
-      playerId: string;
-      cardIds?: string[];
-      rummyCardIds?: string[];
-    }) => {
-      const cardIds = data.cardIds || data.rummyCardIds;
+    socket.on(
+      'chat:send',
+      (data: {
+        roomCode: string;
+        senderId: string;
+        text: string;
+      }) => {
+        const playerId =
+          requireAuthenticatedPlayer(
+            data.roomCode,
+            data.senderId
+          );
+
+        if (!playerId) {
+          return;
+        }
+
+        roomManager.addChatMessage(
+          data.roomCode,
+          playerId,
+          data.text
+        );
+      }
+    );
+
+    // ==========================================================
+    // HIDDEN JOKER REVEAL
+    // ==========================================================
+
+    const handleRevealHiddenJoker = (
+      data: {
+        roomCode: string;
+        playerId: string;
+        cardIds?: string[];
+        rummyCardIds?: string[];
+      }
+    ) => {
+      const playerId =
+        requireAuthenticatedPlayer(
+          data.roomCode,
+          data.playerId
+        );
+
+      if (!playerId) {
+        return;
+      }
+
+      const cardIds =
+        data.cardIds ||
+        data.rummyCardIds;
+
       console.log(
-        `[server] handleRevealHiddenJoker: room=${data.roomCode}, player=${data.playerId}, cardIds=`,
+        `[server] Hidden Joker reveal request: room=${data.roomCode}, player=${playerId}, cardIds=`,
         cardIds
       );
-      const result = roomManager.revealHiddenJoker(data.roomCode, data.playerId, cardIds);
+
+      // IMPORTANT:
+      // revealHiddenJoker() takes:
+      //   roomCode
+      //   playerId
+      //   cardIds
+      //
+      // Do NOT pass the claimed playerId and authenticated
+      // playerId separately.
+      const result =
+        roomManager.revealHiddenJoker(
+          data.roomCode,
+          playerId,
+          cardIds
+        );
+
       if (!result.success) {
         console.warn(
-          `[server] handleRevealHiddenJoker rejected for ${data.playerId}: ${result.error}`
+          `[server] Hidden Joker reveal rejected for ${playerId}: ${result.error}`
         );
-        socket.emit('hiddenJoker:revealRejected', { message: result.error });
-        socket.emit('game:error', { message: result.error });
-      } else {
-        console.log(`[server] handleRevealHiddenJoker succeeded for ${data.playerId}`);
-        socket.emit('hiddenJoker:revealAccepted', {
-          success: true,
-          rummyCardIds: result.rummyCards?.map((c) => c.id),
+
+        socket.emit(
+          'hiddenJoker:revealRejected',
+          {
+            message: result.error,
+          }
+        );
+
+        socket.emit('game:error', {
+          message: result.error,
         });
+
+        return;
       }
+
+      console.log(
+        `[server] Hidden Joker reveal accepted for ${playerId}`
+      );
+
+      socket.emit(
+        'hiddenJoker:revealAccepted',
+        {
+          success: true,
+          rummyCardIds:
+            result.rummyCards?.map(
+              (card) => card.id
+            ),
+        }
+      );
     };
 
-    socket.on('hiddenJoker:requestReveal', handleRevealHiddenJoker);
-    socket.on('game:reveal-hidden-joker', handleRevealHiddenJoker);
+    socket.on(
+      'hiddenJoker:requestReveal',
+      handleRevealHiddenJoker
+    );
 
-    socket.on('turnOrder:continue', (data: { roomCode: string; playerId: string }) => {
-      roomManager.continueFromTurnOrder(data.roomCode, data.playerId);
-    });
+    socket.on(
+      'game:reveal-hidden-joker',
+      handleRevealHiddenJoker
+    );
 
-    socket.on('disconnect', () => {
-      roomManager.handleDisconnect(socket.id);
+    // ==========================================================
+    // TURN ORDER CONTINUE
+    // ==========================================================
+
+    socket.on(
+      'turnOrder:continue',
+      (data: {
+        roomCode: string;
+        playerId: string;
+      }) => {
+        const playerId =
+          requireAuthenticatedPlayer(
+            data.roomCode,
+            data.playerId
+          );
+
+        if (!playerId) {
+          return;
+        }
+
+        const result =
+          roomManager.continueFromTurnOrder(
+            data.roomCode,
+            playerId
+          );
+
+        if (!result.success) {
+          socket.emit('room:error', {
+            message: result.error,
+          });
+        }
+      }
+    );
+
+    // ==========================================================
+    // DISCONNECT
+    // ==========================================================
+
+    socket.on('disconnect', (reason) => {
+      console.log(
+        `[socket] Disconnected: ${socket.id} (${reason})`
+      );
+
+      roomManager.handleDisconnect(
+        socket.id
+      );
     });
   });
 
-  // Vite middleware for development
+  // ============================================================
+  // VITE
+  // ============================================================
+
   if (process.env.NODE_ENV !== 'production') {
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+      },
       appType: 'spa',
     });
+
     app.use(vite.middlewares);
   } else {
-    const distPath = path.join(process.cwd(), 'dist');
-    app.use(express.static(distPath));
-    app.get('*', (req, res) => {
-      res.sendFile(path.join(distPath, 'index.html'));
+    const distPath = path.join(
+      process.cwd(),
+      'dist'
+    );
+
+    app.use(
+      express.static(distPath)
+    );
+
+    app.get('*', (_req, res) => {
+      res.sendFile(
+        path.join(
+          distPath,
+          'index.html'
+        )
+      );
     });
   }
 
-  server.listen(PORT, '0.0.0.0', () => {
-    console.log(`Rummy Multiplayer server running on http://0.0.0.0:${PORT}`);
-  });
+  // ============================================================
+  // START SERVER
+  // ============================================================
+
+  server.listen(
+    PORT,
+    '0.0.0.0',
+    () => {
+      console.log(
+        `Rummy Multiplayer server running on http://0.0.0.0:${PORT}`
+      );
+    }
+  );
 }
 
 startServer();

@@ -108,15 +108,22 @@ export function evaluate13CardHand(
   // Search for a valid disjoint partition that covers all 13 cards (mask === targetMask)
   function search(startIndex: number, currentMask: number, chosen: CandidateCombination[]): boolean {
     if (currentMask === targetMask) {
-      const hasRummy = chosen.some((c) => c.type === 'RUMMY');
-      const hasSeconds = chosen.some((c) => c.type === 'SECONDS');
-      // Indian Rummy requires at least one pure sequence (RUMMY)
-      // and either a SECONDS or a second RUMMY
-      const sequencesCount = chosen.filter(
-        (c) => c.type === 'RUMMY' || c.type === 'SECONDS'
-      ).length;
+const hasRummy = chosen.some((c) => c.type === 'RUMMY');
+const rummyCount = chosen.filter(
+  (c) => c.type === 'RUMMY'
+).length;
 
-      if (hasRummy && (hasSeconds || sequencesCount >= 2)) {
+const hasActualSeconds = chosen.some(
+  (c) => c.type === 'SECONDS'
+);
+
+// Requirement:
+// - at least one RUMMY
+// - and either one SECONDS OR a second RUMMY
+const hasRequiredSecondSequence =
+  hasActualSeconds || rummyCount >= 2;
+
+if (hasRummy && hasRequiredSecondSequence) {
         winningPartition = [...chosen];
         return true;
       }
@@ -141,8 +148,17 @@ export function evaluate13CardHand(
 
   if (winningPartition) {
     const partition = winningPartition as CandidateCombination[];
-    const hasRummy = partition.some((c) => c.type === 'RUMMY');
-    const hasSeconds = partition.some((c) => c.type === 'SECONDS');
+    const hasRummy = partition.some(
+  (c) => c.type === 'RUMMY'
+);
+
+const rummyCount = partition.filter(
+  (c) => c.type === 'RUMMY'
+).length;
+
+const hasSeconds =
+  partition.some((c) => c.type === 'SECONDS') ||
+  rummyCount >= 2;
 
     return {
       isValid13: true,
@@ -191,10 +207,19 @@ export function evaluateLosingHand(
     currentMask: number,
     chosen: CandidateCombination[]
   ) {
-    const hasRummy = chosen.some((c) => c.type === 'RUMMY');
-    const hasSeconds = chosen.some((c) => c.type === 'SECONDS');
+    const hasRummy = chosen.some(
+  (c) => c.type === 'RUMMY'
+);
 
-    if (hasRummy && hasSeconds) {
+const rummyCount = chosen.filter(
+  (c) => c.type === 'RUMMY'
+).length;
+
+const hasSeconds =
+  chosen.some((c) => c.type === 'SECONDS') ||
+  rummyCount >= 2;
+
+if (hasRummy && hasSeconds) {
       hasValidRummyAndSeconds = true;
       // Calculate points of cards NOT covered in currentMask
       let ungroupedPoints = 0;
@@ -223,8 +248,35 @@ export function evaluateLosingHand(
   searchBest(0, 0, []);
 
   // Check individual presence of RUMMY and SECONDS across candidate sets
-  const hasRummyIndividual = candidates.some((c) => c.type === 'RUMMY');
-  const hasSecondsIndividual = candidates.some((c) => c.type === 'SECONDS');
+  const hasRummyIndividual = candidates.some(
+  (c) => c.type === 'RUMMY'
+);
+
+let hasTwoDisjointRummys = false;
+
+const rummyCandidates = candidates.filter(
+  (c) => c.type === 'RUMMY'
+);
+
+for (
+  let i = 0;
+  i < rummyCandidates.length && !hasTwoDisjointRummys;
+  i++
+) {
+  for (let j = i + 1; j < rummyCandidates.length; j++) {
+    if (
+      (rummyCandidates[i].mask &
+        rummyCandidates[j].mask) === 0
+    ) {
+      hasTwoDisjointRummys = true;
+      break;
+    }
+  }
+}
+
+const hasSecondsIndividual =
+  candidates.some((c) => c.type === 'SECONDS') ||
+  hasTwoDisjointRummys;
 
   if (!hasValidRummyAndSeconds) {
     // CASE 1: Missing RUMMY or SECONDS => 80 points penalty
