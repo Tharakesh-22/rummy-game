@@ -292,21 +292,21 @@ export class RoomManager {
     };
   }
 
+    const requester = room.players.find(
+  (p) => p.id === requestingPlayerId
+);
+
+if (!requester || !requester.isHost) {
+  return {
+    success: false,
+    error: 'Only the room host can add AI players.'
+  };
+}
+
   if (room.phase !== 'LOBBY') {
     return {
       success: false,
       error: 'Cannot add bots during game',
-    };
-  }
-
-  const requester = room.players.find(
-    (p) => p.id === requestingPlayerId
-  );
-
-  if (!requester || !requester.isHost) {
-    return {
-      success: false,
-      error: 'Only the room host can add AI players.',
     };
   }
 
