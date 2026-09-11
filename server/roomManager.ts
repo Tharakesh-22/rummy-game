@@ -181,6 +181,16 @@ export class RoomManager {
   );
 
   if (existingPlayer) {
+    // A player who exhausted the 30-second reconnection grace period
+    // is permanently disconnected for this match and cannot rejoin.
+    if (existingPlayer.disconnectedForGame) {
+      return {
+        success: false,
+        error:
+          'Your 30-second reconnection grace period expired. You are disconnected for the rest of this game and cannot rejoin this room.',
+      };
+    }
+
     // Do not allow a second live socket to control the same player if the original socket is still genuinely connected.
     if (
       existingPlayer.connected &&
@@ -444,6 +454,7 @@ if (!requester || !requester.isHost) {
         candidate.id !== previousHostId &&
         candidate.connected &&
         candidate.status === 'ACTIVE' &&
+        !candidate.disconnectedForGame &&
         (room.phase !== 'PLAYING' || !candidate.hasDroppedThisRound)
       ) {
         selectedPlayer = candidate;
@@ -816,25 +827,56 @@ private finalizeForConnectedSurvivor(
     }, 30000);
   }
 
-  private handleGracePeriodExpired(roomCode: string, playerId: string) {
+  private handleGracePeriodExpired(
+    roomCode: string,
+    playerId: string
+  ) {
     const room = this.rooms.get(roomCode);
     if (!room) return;
-    if (room.gracePeriodPlayerId !== playerId) return;
+
+    if (room.gracePeriodPlayerId !== playerId) {
+      return;
+    }
+
+    const player = room.players.find(
+      (p) => p.id === playerId
+    );
+
+    if (!player || player.connected) {
+      room.gracePeriodPlayerId = null;
+      room.gracePeriodExpiresAt = null;
+      room.graceTimer = undefined;
+      return;
+    }
+
+    // The player failed to reconnect within the full 30 seconds.
+    // From this point onward they are permanently disconnected
+    // for this match and can never reclaim their turn.
+    player.disconnectedForGame = true;
+    player.connected = false;
 
     room.gracePeriodPlayerId = null;
     room.gracePeriodExpiresAt = null;
     room.graceTimer = undefined;
 
-    const player = room.players.find((p) => p.id === playerId);
-    if (!player || player.connected) return;
-
     this.addSystemMessage(
       room,
-      `⏱️ Reconnection grace period expired for ${player.name}.`
+      `⛔ ${player.name}'s 30-second reconnection grace period expired. They are disconnected for the rest of this game.`
     );
 
-    // Advance the game according to existing rules
-    const currentPlayer = room.players[room.activePlayerIndex];
+    // The disconnected player must never remain the host.
+    if (player.isHost) {
+      this.transferHostToNextEligiblePlayer(
+        room,
+        player.id
+      );
+    }
+
+    // If this player was the current turn player,
+    // advance immediately to the next eligible player.
+    const currentPlayer =
+      room.players[room.activePlayerIndex];
+
     if (currentPlayer?.id === playerId) {
       this.advanceTurn(room);
       this.checkTriggerBotTurn(room);
@@ -996,7 +1038,9 @@ private finalizeForConnectedSurvivor(
     }
 
     // 6. Verify at least 2 active players remain
-    const activePlayers = room.players.filter((p) => p.status === 'ACTIVE');
+    const activePlayers = room.players.filter(
+      (p) => p.status === 'ACTIVE' && !p.disconnectedForGame
+    );
     if (activePlayers.length <= 1) {
       const finalWinner = activePlayers[0] || room.players[0];
       room.phase = 'MATCH_OVER';
@@ -1045,7 +1089,9 @@ private finalizeForConnectedSurvivor(
     room.submittedPlayerIds = [];
     room.awaitingFinalReview = false;
 
-    const activePlayers = room.players.filter((p) => p.status === 'ACTIVE');
+    const activePlayers = room.players.filter(
+      (p) => p.status === 'ACTIVE' && !p.disconnectedForGame
+    );
     const activeIds = activePlayers.map((p) => p.id);
 
     // If baseTurnOrder is empty, populate from players
@@ -1100,7 +1146,7 @@ private finalizeForConnectedSurvivor(
       p.groups = undefined;
       p.turnsTakenThisRound = 0;
       p.hasDroppedThisRound = false;
-      if (p.status === 'ACTIVE') {
+      if (p.status === 'ACTIVE' && !p.disconnectedForGame) {
         p.cards = deal.hands[p.id] || [];
         p.cardCount = p.cards.length;
         p.hasDrawn = false;
@@ -1125,7 +1171,12 @@ private finalizeForConnectedSurvivor(
 
     this.broadcastRoomState(room.roomCode);
 
-    if (firstPlayer && !firstPlayer.connected && firstPlayer.status === 'ACTIVE') {
+    if (
+      firstPlayer &&
+      !firstPlayer.connected &&
+      firstPlayer.status === 'ACTIVE' &&
+      !firstPlayer.disconnectedForGame
+    ) {
       this.startReconnectionGracePeriod(room, firstPlayer);
     }
 
@@ -2902,7 +2953,13 @@ if (!validation.valid || !validation.cards) {
     }
 
     if (!room.roundTurnOrder || room.roundTurnOrder.length === 0) {
-      room.roundTurnOrder = room.players.filter((p) => p.status === 'ACTIVE').map((p) => p.id);
+      room.roundTurnOrder = room.players
+        .filter(
+          (p) =>
+            p.status === 'ACTIVE' &&
+            !p.disconnectedForGame
+        )
+        .map((p) => p.id);
     }
 
     let orderIndex = room.roundTurnOrder.indexOf(currentActiveId);
@@ -2917,6 +2974,7 @@ if (!validation.valid || !validation.cards) {
       if (
         p &&
         p.status === 'ACTIVE' &&
+        !p.disconnectedForGame &&
         !p.hasDroppedThisRound
       ) {
         nextPlayerId = candidateId;
@@ -2948,6 +3006,7 @@ if (!validation.valid || !validation.cards) {
       nextPlayer &&
       !nextPlayer.connected &&
       nextPlayer.status === 'ACTIVE' &&
+      !nextPlayer.disconnectedForGame &&
       !nextPlayer.hasDroppedThisRound
     ) {
       this.startReconnectionGracePeriod(room, nextPlayer);
