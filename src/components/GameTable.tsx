@@ -20,7 +20,10 @@ import {
   Skull,
   Clock,
   Sparkles,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
+import { soundService } from '../utils/sound';
 
 interface GameTableProps {
   roomState: GameRoomState;
@@ -54,6 +57,12 @@ export const GameTable: React.FC<GameTableProps> = ({
   unreadChatCount = 0,
 }) => {
   const [copied, setCopied] = useState(false);
+  const [isSoundMuted, setIsSoundMuted] = useState(() => soundService.isMuted());
+
+  const handleToggleMute = () => {
+    const newMuted = soundService.toggleMute();
+    setIsSoundMuted(newMuted);
+  };
 
   /*
    * Informational turn stopwatch.
@@ -118,6 +127,24 @@ useEffect(() => {
   const currentTurnPlayer = roomState.players.find(
     (player) => player.id === roomState.currentTurnPlayerId
   );
+
+  const isLocalPlayerSpectator = Boolean(
+    me?.hasDroppedThisRound || me?.status === 'ELIMINATED'
+  );
+
+  const isGracePeriodActive = Boolean(
+    roomState.gracePeriodPlayerId &&
+    roomState.gracePeriodExpiresAt &&
+    roomState.gracePeriodExpiresAt > currentTime
+  );
+
+  const gracePlayer = roomState.players.find(
+    (p) => p.id === roomState.gracePeriodPlayerId
+  );
+
+  const graceSecondsRemaining = roomState.gracePeriodExpiresAt
+    ? Math.max(0, Math.ceil((roomState.gracePeriodExpiresAt - currentTime) / 1000))
+    : 30;
 
   /*
    * Calculate elapsed time for the current turn.
@@ -351,32 +378,73 @@ const elapsedTurnSeconds =
 {/* Center Table Surface */}
 <div className="flex-1 flex flex-col items-center px-2 sm:px-4 py-2 sm:py-3 relative overflow-y-auto">
 
-  {/* =======================================================
-      CURRENT TURN STOPWATCH
-      Outside the table, top-center.
-  ======================================================== */}
-  {!isRoundOver &&
-    roomState.phase === 'PLAYING' &&
-    !roomState.awaitingFinalReview &&
-    roomState.currentTurnPlayerId && (
-      <div className="shrink-0 flex justify-center w-full mb-2 z-[60]">
-        <div className="flex items-center gap-2 px-4 py-2 rounded-xl bg-[#080D0B]/95 border border-[#D4AF37]/60 shadow-lg shadow-black/40 backdrop-blur-sm whitespace-nowrap">
+      {/* Outside Table Felt Surface: Comprehensive Room & Game Status Bar */}
+      <div className="w-full max-w-3xl px-2 sm:px-4 mb-2 z-20 shrink-0">
+        <div className="flex flex-wrap items-center justify-between gap-2 p-2 sm:p-2.5 rounded-2xl bg-[#090F0C]/95 border border-[#1E2E25] shadow-lg shadow-black/40 backdrop-blur">
+          {/* Left: Room Status & Turn State */}
+          <div className="flex items-center gap-2 flex-wrap">
+            <span className="px-2.5 py-1 rounded-lg text-[10px] sm:text-xs font-black uppercase tracking-wider bg-[#14231B] text-[#52B788] border border-[#233C2E]">
+              {roomState.phase === 'PLAYING' ? '● ROOM ACTIVE' : `● ${roomState.phase.replace('_', ' ')}`}
+            </span>
 
-          <Clock className="w-4 h-4 text-[#D4AF37]" />
+            {isGracePeriodActive ? (
+              <span className="px-2.5 py-1 rounded-lg text-[10px] sm:text-xs font-black uppercase tracking-wider bg-[#2F2107] text-[#F59E0B] border border-[#78350F] animate-pulse flex items-center gap-1.5">
+                <Loader2 className="w-3 h-3 animate-spin text-[#F59E0B]" />
+                <span>RECONNECTING: {gracePlayer?.name || 'PLAYER'} ({graceSecondsRemaining}s)</span>
+              </span>
+            ) : isRoundOver ? (
+              <span className="px-2.5 py-1 rounded-lg text-[10px] sm:text-xs font-black uppercase tracking-wider bg-[#1A2620] text-[#74C69D] border border-[#2B4436]">
+                ROUND CONCLUDED
+              </span>
+            ) : isMyTurn ? (
+              <span className="px-3 py-1 rounded-lg text-[10px] sm:text-xs font-black uppercase tracking-wider bg-[#D4AF37] text-[#0A0F0D] shadow-md shadow-[#D4AF37]/25 flex items-center gap-1.5">
+                <Sparkles className="w-3 h-3 text-[#0A0F0D]" />
+                <span>YOUR TURN — {roomState.turnPhase === 'DRAW' ? 'DRAW A CARD' : 'DISCARD OR DECLARE'}</span>
+              </span>
+            ) : (
+              <span className="px-2.5 py-1 rounded-lg text-[10px] sm:text-xs font-bold uppercase tracking-wider bg-[#121A16] text-[#A2B5AC] border border-[#1E2B23] flex items-center gap-1.5">
+                <span className="w-2 h-2 rounded-full bg-[#D4AF37] animate-ping" />
+                <span>{currentTurnPlayer?.name ? `${currentTurnPlayer.name.toUpperCase()}'S TURN` : 'WAITING FOR TURN'}</span>
+              </span>
+            )}
 
-          <span className="text-[9px] sm:text-[11px] font-black uppercase tracking-wider text-[#A7B7AE]">
-            {isMyTurn
-              ? 'YOUR TURN'
-              : `${currentTurnPlayer?.name || 'PLAYER'}'S TURN`}
-          </span>
+            {isLocalPlayerSpectator && (
+              <span className="px-2.5 py-1 rounded-lg text-[10px] sm:text-xs font-black uppercase tracking-wider bg-[#261618] text-[#F87171] border border-[#7F1D1D] flex items-center gap-1 shadow-sm">
+                <Eye className="w-3 h-3" />
+                <span>SPECTATING</span>
+              </span>
+            )}
+          </div>
 
-          <span className="font-mono text-base sm:text-lg font-black text-[#F5F5F5] min-w-[55px] text-center tabular-nums">
-            {turnTimerText}
-          </span>
+          {/* Right: Informational Turn Stopwatch, Sound Mute Control, Round Information */}
+          <div className="flex items-center gap-2 sm:gap-3 text-xs text-[#8FA399]">
+            {!isRoundOver && roomState.phase === 'PLAYING' && roomState.currentTurnPlayerId && (
+              <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-[#060A08] border border-[#1E2B23] text-[#F5F5F5] font-mono font-bold text-xs tabular-nums" title="Turn Stopwatch">
+                <Clock className="w-3 h-3 text-[#D4AF37]" />
+                <span>{turnTimerText}</span>
+              </div>
+            )}
 
+            {/* Sound Mute/Unmute Button */}
+            <button
+              type="button"
+              onClick={handleToggleMute}
+              className="p-1.5 rounded-lg text-[#8FA399] hover:text-[#FAFBFB] hover:bg-[#14231B] border border-transparent hover:border-[#233C2E] transition cursor-pointer"
+              title={isSoundMuted ? 'Turn Sound Muted (Click to Unmute)' : 'Turn Sound Active (Click to Mute)'}
+            >
+              {isSoundMuted ? (
+                <VolumeX className="w-4 h-4 text-[#E05252]" />
+              ) : (
+                <Volume2 className="w-4 h-4 text-[#52B788]" />
+              )}
+            </button>
+
+            <span className="hidden sm:inline text-[11px] font-semibold text-[#8FA399]">
+              Round {roomState.roundNumber} • {roomState.deckCount} {roomState.deckCount === 1 ? 'Deck' : 'Decks'}
+            </span>
+          </div>
         </div>
       </div>
-    )}
 
   {/* Table Felt Surface */}
   <div className="w-full max-w-3xl min-h-[500px] sm:min-h-[570px] bg-gradient-to-b from-[#11241C] via-[#0E1C16] to-[#0A1410] border-2 border-[#263D31] ring-1 ring-[#D4AF37]/20 rounded-2xl sm:rounded-3xl p-3 sm:p-5 shadow-2xl relative flex flex-col items-center justify-center shadow-black/80 overflow-visible">
@@ -532,7 +600,7 @@ const elapsedTurnSeconds =
                         className={`text-[8px] sm:text-[9px] font-black uppercase tracking-wide ${statusClass}`}
                       >
                         {isPlayerTurn
-                          ? '▶ YOUR TURN'
+                          ? (isMe ? '▶ YOUR TURN' : '▶ PLAYING')
                           : statusText}
                       </div>
 
@@ -576,74 +644,8 @@ const elapsedTurnSeconds =
             })}
           </div>
 
-          {/* Round Information & Status */}
-          <div className="w-full flex items-center justify-between text-[11px] font-semibold text-[#8FA399] mb-2 px-1">
-            <div className="flex items-center gap-2">
-              <span className="text-[#D4AF37] font-bold">
-                Round {roomState.roundNumber}
-              </span>
-
-              <span>•</span>
-
-              <span>
-                {roomState.deckCount}{' '}
-                {roomState.deckCount === 1
-                  ? 'Deck'
-                  : 'Decks'}
-              </span>
-
-              <span>•</span>
-
-              <span>
-                Max {roomState.settings.maxPointLimit} pts
-              </span>
-            </div>
-
-            <div className="text-[10px] text-[#7A8A82]">
-              {roomState.settings.jokerMode} JOKER
-            </div>
-          </div>
-
-          {/* Turn Announcement Banner */}
-          <div className="mb-3 text-center">
-            {isRoundOver ? (
-              <div className="inline-flex items-center gap-2 px-3.5 py-1 bg-[#14261D] border border-[#2D6A4F] text-[#52B788] font-bold text-xs sm:text-sm rounded-full uppercase tracking-wide">
-                <Trophy className="w-3.5 h-3.5 text-[#D4AF37]" />
-                <span>
-                  Round Concluded • Review Scores
-                </span>
-              </div>
-            ) : isMyTurn ? (
-              <div className="inline-flex items-center gap-2 px-4 py-1.5 bg-[#D4AF37] text-[#0A0F0D] font-black text-xs sm:text-sm rounded-full shadow-lg shadow-[#D4AF37]/25 uppercase tracking-wide animate-bounce">
-                <span>YOUR TURN:</span>
-
-                <span>
-                  {roomState.turnPhase === 'DRAW'
-                    ? 'DRAW A CARD'
-                    : 'DISCARD OR DECLARE'}
-                </span>
-              </div>
-            ) : (
-              <div className="text-xs sm:text-sm font-medium text-[#A2B5AC]">
-                Waiting for{' '}
-
-                <strong className="text-[#D4AF37]">
-                  {
-                    roomState.players.find(
-                      (p) =>
-                        p.id ===
-                        roomState.currentTurnPlayerId
-                    )?.name || 'Next Player'
-                  }
-                </strong>
-
-                ...
-              </div>
-            )}
-          </div>
-
           {/* Card Piles & Wild Joker Display */}
-          <div className="flex items-center justify-center gap-4 sm:gap-8 my-1">
+          <div className="flex items-center justify-center gap-4 sm:gap-8 my-auto py-2">
 
             {/* Draw / Closed Pile */}
             <div className="flex flex-col items-center gap-1">
@@ -1023,6 +1025,55 @@ const elapsedTurnSeconds =
                   Waiting for host...
                 </span>
               )}
+            </div>
+          </div>
+        )}
+
+        {/* Spectator Mode: Live Opponent Hands / Groups */}
+        {isLocalPlayerSpectator && roomState.phase === 'PLAYING' && (
+          <div className="w-full max-w-3xl mt-2.5 p-3 bg-[#0A100D]/95 border border-[#233C2E] rounded-2xl shadow-xl z-20">
+            <div className="flex items-center gap-2 mb-2 pb-1.5 border-b border-[#1A2E23]">
+              <Eye className="w-4 h-4 text-[#74C69D]" />
+              <span className="text-xs font-bold text-[#74C69D] uppercase tracking-wider">
+                Spectator View: Active Opponent Groups
+              </span>
+              <span className="text-[10px] text-[#8FA399]">
+                (Opponent cards visible while spectating)
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 max-h-52 overflow-y-auto pr-1">
+              {tablePlayers
+                .filter((p) => p.id !== myPlayerId && !p.hasDroppedThisRound && p.status !== 'ELIMINATED')
+                .map((opponent) => (
+                  <div key={opponent.id} className="p-2.5 rounded-xl bg-[#060B08] border border-[#182B21]">
+                    <div className="text-[11px] font-bold text-[#D4AF37] mb-2 flex items-center justify-between">
+                      <span>{opponent.name}</span>
+                      <span className="text-[9px] text-[#8FA399] font-normal">{opponent.cardCount} cards</span>
+                    </div>
+
+                    {opponent.spectatorGroups && opponent.spectatorGroups.length > 0 ? (
+                      <div className="flex flex-wrap gap-1.5">
+                        {opponent.spectatorGroups.map((groupCards, gIdx) => (
+                          <div key={gIdx} className="flex gap-0.5 p-1 bg-[#0E1713] rounded-lg border border-[#203429]">
+                            {groupCards.map((card) => (
+                              <CardView
+                                key={card.id}
+                                card={card}
+                                wildJokerCard={roomState.wildJokerCard}
+                                size="sm"
+                              />
+                            ))}
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <div className="text-[10px] text-[#5E7067] italic py-1">
+                        Cards arranged into standard hand
+                      </div>
+                    )}
+                  </div>
+                ))}
             </div>
           </div>
         )}

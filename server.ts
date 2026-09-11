@@ -10,7 +10,7 @@ import { GameSettings } from './src/game/types';
 
 async function startServer() {
   const app = express();
-  const PORT = Number(process.env.PORT) || 3000;
+  const PORT = 3000;
   const server = http.createServer(app);
 
   app.use(express.json());
@@ -25,6 +25,8 @@ async function startServer() {
       methods: ['GET', 'POST'],
     },
     transports: ['websocket', 'polling'],
+    pingInterval: 10000,
+    pingTimeout: 20000,
   });
 
   const roomManager = new RoomManager(io);
@@ -170,11 +172,10 @@ async function startServer() {
             return;
           }
 
-          // IMPORTANT:
-          // Register/validate the player with RoomManager FIRST.
-          //
-          // Only after successful server-side validation do we
-          // allow the socket to join the Socket.IO room.
+          // CRITICAL: Ensure socket joins the Socket.IO room BEFORE
+          // authoritative room state is broadcast to that socket/room.
+          socket.join(normalizedCode);
+
           const result = roomManager.joinRoom(
             normalizedCode,
             data.playerName.trim(),
@@ -183,13 +184,12 @@ async function startServer() {
           );
 
           if (!result.success) {
+            socket.leave(normalizedCode);
             socket.emit('room:error', {
               message: result.error,
             });
             return;
           }
-
-          socket.join(normalizedCode);
 
           console.log(
             `[socket] Player ${data.playerId} joined room ${normalizedCode}`

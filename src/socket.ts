@@ -9,8 +9,10 @@ export function getSocket(): Socket {
       transports: ['websocket', 'polling'],
       autoConnect: true,
       reconnection: true,
-      reconnectionAttempts: 10,
+      reconnectionAttempts: Infinity,
       reconnectionDelay: 1000,
+      reconnectionDelayMax: 5000,
+      timeout: 20000,
     });
   }
   return socket;
@@ -174,4 +176,9 @@ export function requestRevealHiddenJokerViaSocket(
 export function continueTurnOrderViaSocket(roomCode: string, playerId: string) {
   const s = getSocket();
   s.emit('turnOrder:continue', { roomCode, playerId });
+}
+
+export function leaveRoomViaSocket(roomCode: string, playerId: string) {
+  const s = getSocket();
+  s.emit('room:leave', { roomCode, playerId });
 }

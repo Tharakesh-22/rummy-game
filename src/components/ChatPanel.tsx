@@ -7,6 +7,8 @@ interface ChatPanelProps {
   myPlayerId: string;
   onSendMessage: (text: string) => void;
   onClose: () => void;
+  isChatDisabled?: boolean;
+  chatDisabledReason?: string;
 }
 
 export const ChatPanel: React.FC<ChatPanelProps> = ({
@@ -14,6 +16,8 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
   myPlayerId,
   onSendMessage,
   onClose,
+  isChatDisabled = false,
+  chatDisabledReason,
 }) => {
   const [inputText, setInputText] = useState('');
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -26,7 +30,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
 
   const handleSend = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!inputText.trim()) return;
+    if (isChatDisabled || !inputText.trim()) return;
     onSendMessage(inputText.trim());
     setInputText('');
   };
@@ -85,22 +89,28 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
       </div>
 
       {/* Input Bar */}
-      <form onSubmit={handleSend} className="p-2.5 bg-[#080D0B] border-t border-[#1D2A23] flex gap-2">
-        <input
-          type="text"
-          value={inputText}
-          maxLength={150}
-          onChange={(e) => setInputText(e.target.value)}
-          placeholder="Type message..."
-          className="flex-1 px-3 py-1.5 bg-[#050807] border border-[#23332A] rounded-xl text-xs text-[#FAFBFB] placeholder-[#5D6F66] focus:outline-none focus:ring-1 focus:ring-[#D4AF37] font-medium"
-        />
-        <button
-          type="submit"
-          className="px-3 py-1.5 bg-[#D4AF37] hover:bg-[#E5C158] text-[#0A0F0D] font-bold rounded-xl transition cursor-pointer flex items-center justify-center shadow-md shadow-[#D4AF37]/20"
-        >
-          <Send className="w-3.5 h-3.5" />
-        </button>
-      </form>
+      {isChatDisabled ? (
+        <div className="p-3 bg-[#080D0B] border-t border-[#1D2A23] text-center text-xs text-[#8FA399] italic">
+          {chatDisabledReason || 'Chat is disabled for spectators during the active round.'}
+        </div>
+      ) : (
+        <form onSubmit={handleSend} className="p-2.5 bg-[#080D0B] border-t border-[#1D2A23] flex gap-2">
+          <input
+            type="text"
+            value={inputText}
+            maxLength={150}
+            onChange={(e) => setInputText(e.target.value)}
+            placeholder="Type message..."
+            className="flex-1 px-3 py-1.5 bg-[#050807] border border-[#23332A] rounded-xl text-xs text-[#FAFBFB] placeholder-[#5D6F66] focus:outline-none focus:ring-1 focus:ring-[#D4AF37] font-medium"
+          />
+          <button
+            type="submit"
+            className="px-3 py-1.5 bg-[#D4AF37] hover:bg-[#E5C158] text-[#0A0F0D] font-bold rounded-xl transition cursor-pointer flex items-center justify-center shadow-md shadow-[#D4AF37]/20"
+          >
+            <Send className="w-3.5 h-3.5" />
+          </button>
+        </form>
+      )}
     </div>
   );
 };

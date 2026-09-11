@@ -111,6 +111,7 @@ export interface Player {
   turnsTakenThisRound?: number;
   hasDroppedThisRound?: boolean;
   groups?: Card[][]; // User's custom arranged groups for UI display
+  spectatorGroups?: Card[][]; // Opponents' grouped cards visible only to dropped/eliminated spectators
 }
 
 export type GamePhase =
@@ -215,6 +216,8 @@ export interface GameRoomState {
   currentTurnPlayerId: string | null;
   turnPhase: 'DRAW' | 'DISCARD'; // player must DRAW first, then DISCARD
   turnStartedAt: number | null;
+  gracePeriodPlayerId?: string | null;
+  gracePeriodExpiresAt?: number | null;
   reshuffleAvailableForPlayer?: boolean;
   drawPileCount: number;
   discardPile: Card[];

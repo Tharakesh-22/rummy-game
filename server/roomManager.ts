@@ -63,6 +63,9 @@ interface ServerRoom {
   roundResult: GameRoomState['roundResult'];
   chatMessages: ChatMessage[];
   turnTimer?: NodeJS.Timeout;
+  graceTimer?: NodeJS.Timeout;
+  gracePeriodPlayerId?: string | null;
+  gracePeriodExpiresAt?: number | null;
   isProcessingDeclaration?: boolean;
   roundTransitionInProgress?: boolean;
   finalHandSubmissions?: Map<
@@ -178,17 +181,20 @@ export class RoomManager {
   );
 
   if (existingPlayer) {
-    // Do not allow two sockets to control the same player.
+    // Do not allow a second live socket to control the same player if the original socket is still genuinely connected.
     if (
       existingPlayer.connected &&
       existingPlayer.socketId &&
       existingPlayer.socketId !== socketId
     ) {
-      return {
-        success: false,
-        error:
-          'This player is already connected to the room.',
-      };
+      const oldSocket = this.io.sockets.sockets.get(existingPlayer.socketId);
+      if (oldSocket && oldSocket.connected) {
+        return {
+          success: false,
+          error:
+            'This player is already connected to the room.',
+        };
+      }
     }
 
     // Remove the old socket mapping when reconnecting.
@@ -204,6 +210,16 @@ export class RoomManager {
     existingPlayer.socketId = socketId;
     existingPlayer.connected = true;
 
+    // If no other connected player is currently host, this returning player becomes host.
+    // Otherwise, the newly promoted host remains host.
+    if (!room.players.some((p) => p.id !== existingPlayer.id && p.isHost && p.connected)) {
+      if (!room.players.some((p) => p.isHost && p.connected)) {
+        existingPlayer.isHost = true;
+      }
+    } else {
+      existingPlayer.isHost = false;
+    }
+
     this.socketToPlayer.set(
       socketId,
       {
@@ -211,6 +227,29 @@ export class RoomManager {
         playerId,
       }
     );
+
+    // Cancel active reconnection grace period if this player returned in time
+    if (room.gracePeriodPlayerId === existingPlayer.id) {
+      if (room.graceTimer) {
+        clearTimeout(room.graceTimer);
+        room.graceTimer = undefined;
+      }
+      room.gracePeriodPlayerId = null;
+      room.gracePeriodExpiresAt = null;
+
+      this.addSystemMessage(
+        room,
+        `✅ ${existingPlayer.name} reconnected in time.`
+      );
+    }
+
+    if (room.isProcessingDeclaration) {
+      room.isProcessingDeclaration = false;
+    }
+
+    // Send authoritative state directly to the reconnecting socket
+    const directState = this.getSanitizedRoomStateForPlayer(room, existingPlayer.id);
+    this.io.to(socketId).emit('room:state', directState);
 
     this.broadcastRoomState(room.roomCode);
 
@@ -375,28 +414,113 @@ if (!requester || !requester.isHost) {
   };
 }
 
+  private transferHostToNextEligiblePlayer(
+    room: ServerRoom,
+    previousHostId: string
+  ): void {
+    const prevHostIndex = room.players.findIndex(
+      (p) => p.id === previousHostId
+    );
+
+    // Clear isHost from all players to ensure exclusive host status
+    for (const p of room.players) {
+      p.isHost = false;
+    }
+
+    const n = room.players.length;
+    if (n === 0) return;
+
+    const startIndex = prevHostIndex >= 0 ? prevHostIndex : 0;
+
+    // Search forward from previous host index + 1 with wrap-around.
+    // Eligible candidate must be: connected, ACTIVE, and (during PLAYING) not dropped this round.
+    let selectedPlayer: Player | undefined;
+
+    for (let i = 1; i < n; i++) {
+      const idx = (startIndex + i) % n;
+      const candidate = room.players[idx];
+      if (
+        candidate &&
+        candidate.id !== previousHostId &&
+        candidate.connected &&
+        candidate.status === 'ACTIVE' &&
+        (room.phase !== 'PLAYING' || !candidate.hasDroppedThisRound)
+      ) {
+        selectedPlayer = candidate;
+        break;
+      }
+    }
+
+    if (selectedPlayer) {
+      selectedPlayer.isHost = true;
+      this.addSystemMessage(
+        room,
+        `👑 ${selectedPlayer.name} is now the room host.`
+      );
+      console.log(
+        `[host-transfer] Transferred host from ${previousHostId} to ${selectedPlayer.id} (${selectedPlayer.name}) in room ${room.roomCode}`
+      );
+    }
+  }
+
   public removePlayer(roomCode: string, playerId: string): boolean {
     const room = this.rooms.get(roomCode);
     if (!room) return false;
+
+    const player = room.players.find((p) => p.id === playerId);
+    if (!player) return false;
+
+    if (player.socketId) {
+      this.socketToPlayer.delete(player.socketId);
+    }
 
     if (room.phase === 'LOBBY') {
       const idx = room.players.findIndex((p) => p.id === playerId);
       if (idx !== -1) {
         const removed = room.players[idx];
-        room.players.splice(idx, 1);
-        if (removed.socketId) {
-  this.socketToPlayer.delete(
-    removed.socketId
-  );
-}
-
-        if (removed.isHost && room.players.length > 0) {
-          room.players[0].isHost = true;
+        const wasHost = removed.isHost;
+        if (wasHost) {
+          this.transferHostToNextEligiblePlayer(room, removed.id);
+        }
+        const updatedIdx = room.players.findIndex((p) => p.id === playerId);
+        if (updatedIdx !== -1) {
+          room.players.splice(updatedIdx, 1);
         }
         this.addSystemMessage(room, `${removed.name} left the room.`);
         this.broadcastRoomState(room.roomCode);
         return true;
       }
+    } else {
+      const wasHost = player.isHost;
+      player.connected = false;
+      this.addSystemMessage(room, `${player.name} left the game.`);
+
+      if (wasHost) {
+        this.transferHostToNextEligiblePlayer(room, player.id);
+      }
+
+      if (room.gracePeriodPlayerId === player.id) {
+        if (room.graceTimer) {
+          clearTimeout(room.graceTimer);
+          room.graceTimer = undefined;
+        }
+        room.gracePeriodPlayerId = null;
+        room.gracePeriodExpiresAt = null;
+      }
+
+      if (room.awaitingFinalReview && this.finalizeForConnectedSurvivor(room)) {
+        this.broadcastRoomState(room.roomCode);
+        return true;
+      }
+
+      const currentPlayer = room.players[room.activePlayerIndex];
+      if (currentPlayer?.id === player.id) {
+        this.advanceTurn(room);
+        this.checkTriggerBotTurn(room);
+      }
+
+      this.broadcastRoomState(room.roomCode);
+      return true;
     }
     return false;
   }
@@ -621,30 +745,24 @@ private finalizeForConnectedSurvivor(
     `${player.name} got disconnected.`
   );
 
+  const wasHost = player.isHost;
+  if (wasHost) {
+    this.transferHostToNextEligiblePlayer(room, player.id);
+  }
+
   // -------------------------------
   // NORMAL PLAY
   // -------------------------------
   if (room.phase === 'PLAYING') {
-    // If only one connected non-dropped active
-    // player remains, that player wins.
-    if (
-      this.finalizeForConnectedSurvivor(room)
-    ) {
-      this.broadcastRoomState(roomCode);
-      return;
-    }
-
-    // If the disconnected player had the current
-    // turn, skip them and move to the next
-    // connected active player.
     const currentPlayer =
       room.players[room.activePlayerIndex];
 
+    // If the disconnected player is the current turn player,
+    // give them the 30-second reconnection grace period.
     if (
       currentPlayer?.id === player.id
     ) {
-      this.advanceTurn(room);
-      this.checkTriggerBotTurn(room);
+      this.startReconnectionGracePeriod(room, player);
     }
 
     this.broadcastRoomState(roomCode);
@@ -676,6 +794,54 @@ private finalizeForConnectedSurvivor(
 
   this.broadcastRoomState(roomCode);
 }
+
+  private startReconnectionGracePeriod(room: ServerRoom, player: Player) {
+    if (room.phase !== 'PLAYING') return;
+
+    if (room.graceTimer) {
+      clearTimeout(room.graceTimer);
+      room.graceTimer = undefined;
+    }
+
+    room.gracePeriodPlayerId = player.id;
+    room.gracePeriodExpiresAt = Date.now() + 30000;
+
+    this.addSystemMessage(
+      room,
+      `⏳ Waiting for disconnected player ${player.name} to reconnect (30s grace period).`
+    );
+
+    room.graceTimer = setTimeout(() => {
+      this.handleGracePeriodExpired(room.roomCode, player.id);
+    }, 30000);
+  }
+
+  private handleGracePeriodExpired(roomCode: string, playerId: string) {
+    const room = this.rooms.get(roomCode);
+    if (!room) return;
+    if (room.gracePeriodPlayerId !== playerId) return;
+
+    room.gracePeriodPlayerId = null;
+    room.gracePeriodExpiresAt = null;
+    room.graceTimer = undefined;
+
+    const player = room.players.find((p) => p.id === playerId);
+    if (!player || player.connected) return;
+
+    this.addSystemMessage(
+      room,
+      `⏱️ Reconnection grace period expired for ${player.name}.`
+    );
+
+    // Advance the game according to existing rules
+    const currentPlayer = room.players[room.activePlayerIndex];
+    if (currentPlayer?.id === playerId) {
+      this.advanceTurn(room);
+      this.checkTriggerBotTurn(room);
+    }
+
+    this.broadcastRoomState(roomCode);
+  }
 
   public startGame(roomCode: string, requestingPlayerId: string): { success: boolean; error?: string } {
     const room = this.rooms.get(roomCode);
@@ -726,22 +892,18 @@ private finalizeForConnectedSurvivor(
     const room = this.rooms.get(roomCode.toUpperCase());
     if (!room) return { success: false, error: 'Room not found' };
     if (room.phase !== 'TURN_ORDER') return { success: false, error: 'Not in turn order selection' };
-    const host = room.players.find(
-  (p) =>
-    p.isHost &&
-    p.status === 'ACTIVE'
-);
+    let host = room.players.find((p) => p.isHost);
+    if (host && (host.status === 'ELIMINATED' || !host.connected)) {
+      this.transferHostToNextEligiblePlayer(room, host.id);
+      host = room.players.find((p) => p.isHost);
+    }
 
-if (
-  !host ||
-  host.id !== requestingPlayerId
-) {
-  return {
-    success: false,
-    error:
-      'Only the room host can continue from turn order.',
-  };
-}
+    if (!host || host.id !== requestingPlayerId) {
+      return {
+        success: false,
+        error: 'Only the room host can continue from turn order.',
+      };
+    }
 
     if (room.turnOrderTimer) {
       clearTimeout(room.turnOrderTimer);
@@ -821,16 +983,11 @@ if (
       return { success: false, error: 'Next round is already being prepared. Please wait.' };
     }
 
-    // 5. Verify requester is authorized (Host, or if host is eliminated, first active player)
+    // 5. Verify requester is authorized (Host, or if host is eliminated or disconnected, transfer to next eligible active player)
     let host = room.players.find((p) => p.isHost);
-    if (host && host.status === 'ELIMINATED') {
-      const nextActive = room.players.find((p) => p.status === 'ACTIVE');
-      if (nextActive) {
-        host.isHost = false;
-        nextActive.isHost = true;
-        host = nextActive;
-        this.addSystemMessage(room, `${nextActive.name} is now the room host.`);
-      }
+    if (host && (host.status === 'ELIMINATED' || !host.connected)) {
+      this.transferHostToNextEligiblePlayer(room, host.id);
+      host = room.players.find((p) => p.isHost);
     }
 
     if (!host || requestingPlayerId !== host.id) {
@@ -870,6 +1027,12 @@ if (
       clearTimeout(room.turnOrderTimer);
       room.turnOrderTimer = undefined;
     }
+    if (room.graceTimer) {
+      clearTimeout(room.graceTimer);
+      room.graceTimer = undefined;
+    }
+    room.gracePeriodPlayerId = null;
+    room.gracePeriodExpiresAt = null;
     room.turnOrderSelection = null;
     room.roundNumber = roundNumber;
     room.phase = 'PLAYING';
@@ -962,6 +1125,10 @@ if (
 
     this.broadcastRoomState(room.roomCode);
 
+    if (firstPlayer && !firstPlayer.connected && firstPlayer.status === 'ACTIVE') {
+      this.startReconnectionGracePeriod(room, firstPlayer);
+    }
+
     // Check if first player is bot
     this.checkTriggerBotTurn(room);
   }
@@ -1038,6 +1205,10 @@ if (
     const currentPlayer = room.players[room.activePlayerIndex];
     if (!currentPlayer || currentPlayer.id !== playerId) {
       return { success: false, error: 'Not your turn' };
+    }
+
+    if (currentPlayer.hasDroppedThisRound || currentPlayer.status === 'ELIMINATED') {
+      return { success: false, error: 'Dropped or eliminated players cannot draw.' };
     }
 
     if (room.turnPhase !== 'DRAW') {
@@ -1240,6 +1411,10 @@ if (room.drawPile.length === 0) {
     const currentPlayer = room.players[room.activePlayerIndex];
     if (!currentPlayer || currentPlayer.id !== playerId) {
       return { success: false, error: 'Not your turn' };
+    }
+
+    if (currentPlayer.hasDroppedThisRound || currentPlayer.status === 'ELIMINATED') {
+      return { success: false, error: 'Dropped or eliminated players cannot discard.' };
     }
 
     if (room.turnPhase !== 'DISCARD') {
@@ -1687,8 +1862,8 @@ public playerReshuffleRound(
       return { success: false, error: 'Not your turn to declare' };
     }
 
-    if (currentPlayer.status !== 'ACTIVE') {
-      return { success: false, error: 'Player is not active' };
+    if (currentPlayer.status !== 'ACTIVE' || currentPlayer.hasDroppedThisRound) {
+      return { success: false, error: 'Player is not active or has dropped this round' };
     }
 
     if (room.turnPhase !== 'DISCARD') {
@@ -2243,6 +2418,13 @@ private advanceReviewQueue(room: ServerRoom) {
 }
 
   private finalizeRoundScoring(room: ServerRoom, winnerId: string, closingCard?: Card) {
+    if (room.graceTimer) {
+      clearTimeout(room.graceTimer);
+      room.graceTimer = undefined;
+    }
+    room.gracePeriodPlayerId = null;
+    room.gracePeriodExpiresAt = null;
+
     // A round may reach finalization through more than one server lifecycle path
     // (for example, final-review completion and Start Next Round).
     // Once roundResult exists for this round, scoring has already been committed.
@@ -2482,6 +2664,7 @@ return { success: true };
     if (!room) return;
     const player = room.players.find((p) => p.id === playerId);
     if (!player) return;
+    if (player.hasDroppedThisRound || player.status === 'ELIMINATED') return;
 
     const cardMap = new Map<string, Card>();
     for (const c of player.cards) {
@@ -2497,6 +2680,7 @@ return { success: true };
 
     const sender = room.players.find((p) => p.id === senderId);
     if (!sender) return;
+    if ((sender.hasDroppedThisRound || sender.status === 'ELIMINATED') && room.phase === 'PLAYING') return;
 
     const msg: ChatMessage = {
       id: `msg-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
@@ -2731,11 +2915,10 @@ if (!validation.valid || !validation.cards) {
       const candidateId = room.roundTurnOrder[orderIndex];
       const p = room.players.find((pl) => pl.id === candidateId);
       if (
-  p &&
-  p.status === 'ACTIVE' &&
-  p.connected &&
-  !p.hasDroppedThisRound
-) {
+        p &&
+        p.status === 'ACTIVE' &&
+        !p.hasDroppedThisRound
+      ) {
         nextPlayerId = candidateId;
         break;
       }
@@ -2751,12 +2934,31 @@ if (!validation.valid || !validation.cards) {
       room.activePlayerIndex = (room.activePlayerIndex + 1) % room.players.length;
     }
 
+    const nextPlayer = room.players[room.activePlayerIndex];
+
     room.turnPhase = 'DRAW';
 
-// Reset the turn stopwatch for the NEW active player.
-// This is only an informational timer.
-// There is NO time limit and NO automatic action.
-room.turnStartedAt = Date.now();
+    // Reset the turn stopwatch for the NEW active player.
+    // This is only an informational timer.
+    // There is NO time limit and NO automatic action.
+    room.turnStartedAt = Date.now();
+
+    // If the next player is disconnected, trigger their 30s reconnection grace period
+    if (
+      nextPlayer &&
+      !nextPlayer.connected &&
+      nextPlayer.status === 'ACTIVE' &&
+      !nextPlayer.hasDroppedThisRound
+    ) {
+      this.startReconnectionGracePeriod(room, nextPlayer);
+    } else {
+      if (room.graceTimer) {
+        clearTimeout(room.graceTimer);
+        room.graceTimer = undefined;
+      }
+      room.gracePeriodPlayerId = null;
+      room.gracePeriodExpiresAt = null;
+    }
 
 for (const p of room.players) {
   p.hasDrawn = false;
@@ -2907,6 +3109,16 @@ for (const p of room.players) {
       visibleWildJoker = room.secretWildJoker;
     }
 
+    const activePlayer = room.players[room.activePlayerIndex];
+    const recipientPlayer = room.players.find(
+      (p) => p.id === recipientPlayerId
+    );
+
+    const isRecipientSpectator =
+      recipientPlayer != null &&
+      (recipientPlayer.hasDroppedThisRound === true ||
+        recipientPlayer.status === 'ELIMINATED');
+
     // Anti-Cheat: Redact other players' private cards unless round is over
     const sanitizedPlayers: Player[] = room.players.map((p) => {
       if (p.id === recipientPlayerId || isRoundOver) {
@@ -2916,17 +3128,29 @@ for (const p of room.players) {
           groups: p.groups ? [...p.groups] : undefined,
         };
       }
+
+      // Dropped or eliminated player spectator mode: can view opponent hands/groups during active round
+      if (isRecipientSpectator && room.phase === 'PLAYING') {
+        let specGroups: Card[][] | undefined = undefined;
+        if (p.groups && p.groups.length > 0) {
+          specGroups = p.groups.map((g) => [...g]);
+        } else if (p.cards && p.cards.length > 0) {
+          specGroups = [[...p.cards]];
+        }
+        return {
+          ...p,
+          cards: [],
+          spectatorGroups: specGroups,
+          groups: undefined,
+        };
+      }
+
       return {
         ...p,
         cards: [], // Redacted for anti-cheat
         groups: undefined,
       };
     });
-
-    const activePlayer = room.players[room.activePlayerIndex];
-    const recipientPlayer = room.players.find(
-  (p) => p.id === recipientPlayerId
-);
 
 const reshuffleAvailableForPlayer =
   room.reshuffleWindowOpen &&
@@ -2942,6 +3166,8 @@ const reshuffleAvailableForPlayer =
       currentTurnPlayerId: activePlayer ? activePlayer.id : null,
       turnPhase: room.turnPhase,
       turnStartedAt: room.turnStartedAt,
+      gracePeriodPlayerId: room.gracePeriodPlayerId || null,
+      gracePeriodExpiresAt: room.gracePeriodExpiresAt || null,
       reshuffleAvailableForPlayer,
       drawPileCount: room.drawPile.length,
       discardPile: room.discardPile,

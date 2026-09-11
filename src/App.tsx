@@ -17,7 +17,9 @@ import {
   sendChatViaSocket,
   requestRevealHiddenJokerViaSocket,
   continueTurnOrderViaSocket,
+  leaveRoomViaSocket,
 } from './socket';
+import { soundService } from './utils/sound';
 import { Lobby } from './components/Lobby';
 import { GameTable } from './components/GameTable';
 import { HandView } from './components/HandView';
@@ -53,6 +55,7 @@ export default function App() {
   const [declarationModalOpen, setDeclarationModalOpen] = useState<boolean>(false);
   const [initialClosingCardId, setInitialClosingCardId] = useState<string | null>(null);
   const [isStartingNextRound, setIsStartingNextRound] = useState<boolean>(false);
+  const [showLeaveConfirmModal, setShowLeaveConfirmModal] = useState<boolean>(false);
 
   // Open-Pile Rummy Selection Modal State (Priority 2)
   const [openPileRummyModalOpen, setOpenPileRummyModalOpen] = useState<boolean>(false);
@@ -61,6 +64,7 @@ export default function App() {
 
   // Initial room code from query params (e.g. ?room=A7K92P)
   const [urlRoomCode, setUrlRoomCode] = useState<string>('');
+  const lastNotifiedTurnRef = useRef<string | null>(null);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -73,19 +77,26 @@ export default function App() {
     const socket = getSocket();
 
     const reconnectToExistingRoom = () => {
-      // If a room code is present in the URL, this is a shared-room
-      // entry flow. Do NOT automatically reconnect to an old room.
-      if (code) {
-        return;
-      }
+  const currentCode =
+    sessionStorage.getItem('rummy_current_room');
 
-      const currentCode = sessionStorage.getItem('rummy_current_room');
-      const savedName = getStoredPlayerName();
+  const savedName = getStoredPlayerName();
 
-      if (currentCode && savedName) {
-        joinRoomViaSocket(currentCode, savedName, myPlayerId);
-      }
-    };
+  // If this page was opened from a shared room link,
+  // only reconnect automatically if this browser tab
+  // has already joined that exact room.
+  if (code && currentCode !== code) {
+    return;
+  }
+
+  if (currentCode && savedName) {
+    joinRoomViaSocket(
+      currentCode,
+      savedName,
+      myPlayerId
+    );
+  }
+};
 
     socket.on('connect', () => {
       setIsConnected(true);
@@ -95,6 +106,29 @@ export default function App() {
     socket.on('disconnect', () => {
       setIsConnected(false);
     });
+
+    // Mobile background/wake and network restore listeners
+    const handleVisibilityOrFocusChange = () => {
+      if (document.visibilityState === 'visible') {
+        if (!socket.connected) {
+          socket.connect();
+        } else {
+          reconnectToExistingRoom();
+        }
+      }
+    };
+
+    const handleOnline = () => {
+      if (!socket.connected) {
+        socket.connect();
+      } else {
+        reconnectToExistingRoom();
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityOrFocusChange);
+    window.addEventListener('focus', handleVisibilityOrFocusChange);
+    window.addEventListener('online', handleOnline);
 
     socket.on('room:state', (state: GameRoomState) => {
       setRoomState(state);
@@ -162,6 +196,9 @@ export default function App() {
     );
 
     return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityOrFocusChange);
+      window.removeEventListener('focus', handleVisibilityOrFocusChange);
+      window.removeEventListener('online', handleOnline);
       socket.off('connect');
       socket.off('disconnect');
       socket.off('room:state');
@@ -171,6 +208,28 @@ export default function App() {
       socket.off('hiddenJoker:revealRejected');
     };
   }, [myPlayerId]);
+
+  // Private Turn Notification Sound: Plays Web Audio chime locally when it becomes our turn to draw
+  useEffect(() => {
+    if (!roomState || !myPlayerId) return;
+    if (roomState.phase !== 'PLAYING') return;
+
+    const currentTurnKey = `${roomState.roundNumber}-${roomState.currentTurnPlayerId}-${roomState.turnPhase}`;
+    if (roomState.currentTurnPlayerId === myPlayerId && roomState.turnPhase === 'DRAW') {
+      if (lastNotifiedTurnRef.current !== currentTurnKey) {
+        lastNotifiedTurnRef.current = currentTurnKey;
+        soundService.playTurnNotification();
+      }
+    } else if (roomState.currentTurnPlayerId !== myPlayerId) {
+      lastNotifiedTurnRef.current = null;
+    }
+  }, [
+    roomState?.roundNumber,
+    roomState?.currentTurnPlayerId,
+    roomState?.turnPhase,
+    roomState?.phase,
+    myPlayerId,
+  ]);
   // Track unread chat messages when chat panel is closed
   useEffect(() => {
     if (roomState?.chatMessages) {
@@ -274,18 +333,34 @@ export default function App() {
     setRummyRevealEvent(null);
   };
 
-const handleLeaveRoom = () => {
-  sessionStorage.removeItem('rummy_current_room');
-  sessionStorage.removeItem('rummy_player_id');
+  const handleLeaveRoom = () => {
+    setShowLeaveConfirmModal(true);
+  };
 
-  setRoomState(null);
+  const handleConfirmLeaveRoom = () => {
+    if (roomState && myPlayerId) {
+      leaveRoomViaSocket(roomState.roomCode, myPlayerId);
+    }
+    sessionStorage.removeItem('rummy_current_room');
+    sessionStorage.removeItem('rummy_player_id');
+    setRoomState(null);
+    setShowLeaveConfirmModal(false);
+    window.location.href = window.location.pathname;
+  };
 
-  window.location.href = window.location.pathname;
-};
+  const handleCancelLeaveRoom = () => {
+    setShowLeaveConfirmModal(false);
+  };
 
   const myPlayer = roomState?.players.find((p) => p.id === myPlayerId);
   const isHost = myPlayer?.isHost ?? false;
   const isMyTurn = roomState?.currentTurnPlayerId === myPlayerId;
+  const isSpectator = Boolean(
+    myPlayer &&
+      (myPlayer.hasDroppedThisRound ||
+        myPlayer.status === 'SPECTATING' ||
+        myPlayer.status === 'ELIMINATED')
+  );
 
   return (
     <div className="w-full h-screen flex flex-col bg-[#0A0F0D] text-[#EAECEB] font-sans select-none overflow-hidden">
@@ -354,19 +429,60 @@ const handleLeaveRoom = () => {
               isWildJokerHidden={roomState.isWildJokerHidden}
               hasRevealedRummy={roomState.hiddenJokerState?.players?.[myPlayerId]?.rummyRevealed}
               isOpeningPlayer={myPlayerId === (roomState.openingPlayerId || roomState.hiddenJokerState?.openingPlayerId)}
+              isSpectator={isSpectator}
               onDiscard={handleDiscardCard}
               onDrop={handleDropRound}
               onDeclare={handleOpenDeclareFlow}
               onRevealHiddenJoker={(cardIds) => requestRevealHiddenJokerViaSocket(roomState.roomCode, myPlayerId, cardIds)}
               totalPoints={myPlayer.totalPoints}
-maxPointLimit={roomState.settings.maxPointLimit}
-turnsTakenThisRound={myPlayer.turnsTakenThisRound || 0}
-reshuffleAvailableForPlayer={
-  roomState.reshuffleAvailableForPlayer === true
-}
-onReshuffle={handleReshuffleRound}
+              maxPointLimit={roomState.settings.maxPointLimit}
+              turnsTakenThisRound={myPlayer.turnsTakenThisRound || 0}
+              reshuffleAvailableForPlayer={
+                roomState.reshuffleAvailableForPlayer === true
+              }
+              onReshuffle={handleReshuffleRound}
             />
           )}
+        </div>
+      )}
+
+      {/* Leave Room Confirmation Modal */}
+      {showLeaveConfirmModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in">
+          <div className="w-full max-w-md bg-[#0E1713] border border-[#2A4335] rounded-2xl shadow-2xl p-6 text-[#EAECEB]">
+            <div className="flex items-center gap-3 mb-4">
+              <div className="w-10 h-10 rounded-xl bg-[#261011] border border-[#7F1D1D] flex items-center justify-center text-[#F87171]">
+                <AlertCircle className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="text-base font-bold text-[#EAECEB]">Leave Game?</h3>
+                <p className="text-xs text-[#8FA399]">Confirm exit from this room</p>
+              </div>
+            </div>
+
+            <p className="text-xs sm:text-sm text-[#A2B5AC] leading-relaxed mb-6">
+              Are you sure you want to leave the table? If a round is actively in progress, leaving will drop your hand and forfeit your position in the game.
+            </p>
+
+            <div className="flex items-center justify-end gap-3">
+              <button
+                id="btn-cancel-leave"
+                type="button"
+                onClick={handleCancelLeaveRoom}
+                className="px-4 py-2 text-xs sm:text-sm font-semibold rounded-xl bg-[#141F1A] hover:bg-[#1E2B25] text-[#A2B5AC] border border-[#23332B] transition cursor-pointer"
+              >
+                Stay in Game
+              </button>
+              <button
+                id="btn-confirm-leave"
+                type="button"
+                onClick={handleConfirmLeaveRoom}
+                className="px-4 py-2 text-xs sm:text-sm font-black rounded-xl bg-[#8C2526] hover:bg-[#A32E30] text-white shadow-lg shadow-[#8C2526]/40 border border-[#B91C1C] transition cursor-pointer"
+              >
+                Leave Table
+              </button>
+            </div>
+          </div>
         </div>
       )}
 

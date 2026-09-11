@@ -35,6 +35,7 @@ interface HandViewProps {
   isWildJokerHidden?: boolean;
   hasRevealedRummy?: boolean;
   isOpeningPlayer?: boolean;
+  isSpectator?: boolean;
   onDiscard: (cardId: string) => void;
   onDrop: () => void;
   onDeclare: (initialClosingCardId?: string | null) => void;
@@ -58,6 +59,7 @@ export const HandView: React.FC<HandViewProps> = ({
   isWildJokerHidden = false,
   hasRevealedRummy = false,
   isOpeningPlayer = false,
+  isSpectator = false,
   onDiscard,
   onDeclare,
   onRevealHiddenJoker,
@@ -164,6 +166,7 @@ export const HandView: React.FC<HandViewProps> = ({
 
   // Multi-card selection toggle for touch & mouse
   const handleCardClick = (cardId: string) => {
+    if (isSpectator) return;
     setSelectedCardIds((prev) => {
       const next = new Set(prev);
 
@@ -231,6 +234,7 @@ export const HandView: React.FC<HandViewProps> = ({
 
   // Sort Hand by Suit
   const handleSortBySuit = () => {
+    if (isSpectator) return;
     const suitOrder = {
       S: 0,
       H: 1,
@@ -271,6 +275,7 @@ export const HandView: React.FC<HandViewProps> = ({
 
   // Sort Hand by Rank
   const handleSortByRank = () => {
+    if (isSpectator) return;
     const sorted = [...cards].sort((a, b) => {
       const rankDiff =
         RANK_VALUE_MAP[a.rank] - RANK_VALUE_MAP[b.rank];
@@ -288,7 +293,7 @@ export const HandView: React.FC<HandViewProps> = ({
 
   // Create Group from all selected cards (touch friendly multi-selection)
   const handleCreateGroupFromSelected = () => {
-    if (selectedCardIds.size === 0) {
+    if (isSpectator || selectedCardIds.size === 0) {
       return;
     }
 
@@ -308,7 +313,7 @@ export const HandView: React.FC<HandViewProps> = ({
 
   // Ungroup selected cards or dissolve group
   const handleUngroupSelected = () => {
-    if (selectedCardIds.size === 0) {
+    if (isSpectator || selectedCardIds.size === 0) {
       return;
     }
 
@@ -334,7 +339,7 @@ export const HandView: React.FC<HandViewProps> = ({
 
   // Move selected card(s) into a specific target group
   const handleMoveSelectedToGroup = (targetGroupIndex: number) => {
-    if (selectedCardIds.size === 0) {
+    if (isSpectator || selectedCardIds.size === 0) {
       return;
     }
 
@@ -435,9 +440,12 @@ export const HandView: React.FC<HandViewProps> = ({
 
           <button
             id="btn-sort-suit"
+            disabled={isSpectator}
             onClick={handleSortBySuit}
-            className="min-h-[36px] sm:min-h-[32px] px-2.5 py-1 text-xs bg-[#141F1A] hover:bg-[#1E2B25] active:scale-95 text-[#DCE2DF] border border-[#23332B] rounded-lg transition font-medium flex items-center gap-1 cursor-pointer"
-            title="Sort cards by suit"
+            className={`min-h-[36px] sm:min-h-[32px] px-2.5 py-1 text-xs bg-[#141F1A] hover:bg-[#1E2B25] active:scale-95 text-[#DCE2DF] border border-[#23332B] rounded-lg transition font-medium flex items-center gap-1 ${
+              isSpectator ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'
+            }`}
+            title={isSpectator ? 'Sorting disabled in spectator mode' : 'Sort cards by suit'}
           >
             <Sparkles className="w-3.5 h-3.5 text-[#D4AF37]" />
             <span className="text-xs">Sort Suit</span>
@@ -445,15 +453,18 @@ export const HandView: React.FC<HandViewProps> = ({
 
           <button
             id="btn-sort-rank"
+            disabled={isSpectator}
             onClick={handleSortByRank}
-            className="min-h-[36px] sm:min-h-[32px] px-2.5 py-1 text-xs bg-[#141F1A] hover:bg-[#1E2B25] active:scale-95 text-[#DCE2DF] border border-[#23332B] rounded-lg transition font-medium cursor-pointer"
-            title="Sort cards by rank"
+            className={`min-h-[36px] sm:min-h-[32px] px-2.5 py-1 text-xs bg-[#141F1A] hover:bg-[#1E2B25] active:scale-95 text-[#DCE2DF] border border-[#23332B] rounded-lg transition font-medium ${
+              isSpectator ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'
+            }`}
+            title={isSpectator ? 'Sorting disabled in spectator mode' : 'Sort cards by rank'}
           >
             Sort Rank
           </button>
 
           {/* Group / Ungroup Buttons when cards are selected */}
-          {selectedCount >= 2 && (
+          {!isSpectator && selectedCount >= 2 && (
             <button
               id="btn-group-selected"
               onClick={handleCreateGroupFromSelected}
@@ -465,7 +476,7 @@ export const HandView: React.FC<HandViewProps> = ({
             </button>
           )}
 
-          {selectedCount === 1 && (
+          {!isSpectator && selectedCount === 1 && (
             <button
               id="btn-new-group-single"
               onClick={handleCreateGroupFromSelected}
@@ -477,7 +488,7 @@ export const HandView: React.FC<HandViewProps> = ({
             </button>
           )}
 
-          {selectedCount > 0 && (
+          {!isSpectator && selectedCount > 0 && (
             <button
               id="btn-ungroup-selected"
               onClick={handleUngroupSelected}
@@ -489,7 +500,7 @@ export const HandView: React.FC<HandViewProps> = ({
             </button>
           )}
 
-          {selectedCount > 0 && (
+          {!isSpectator && selectedCount > 0 && (
             <button
               onClick={handleClearSelection}
               className="min-h-[36px] sm:min-h-[32px] px-2 py-1 text-xs text-[#7A8A82] hover:text-[#EAECEB] transition cursor-pointer"
@@ -576,73 +587,90 @@ export const HandView: React.FC<HandViewProps> = ({
       RESHUFFLE
     </button>
   )}
-          {isMyTurn && turnPhase === 'DISCARD' && (
+          {isSpectator ? (
+            <div className="min-h-[44px] sm:min-h-[36px] px-3.5 py-1.5 bg-[#261618] border border-[#7F1D1D] text-[#F87171] text-xs font-black rounded-xl flex items-center gap-2 shadow-md uppercase tracking-wider">
+              <Eye className="w-4 h-4 text-[#F87171]" />
+              <span>SPECTATING ROUND</span>
+            </div>
+          ) : (
             <>
-              <button
-                id="btn-discard"
-                disabled={selectedCount !== 1}
-                onClick={handleDiscardClick}
-                className={`min-h-[44px] sm:min-h-[36px] px-4 py-1.5 text-xs sm:text-sm font-bold rounded-xl transition shadow-md flex items-center gap-1.5 cursor-pointer select-none ${
-                  selectedCount === 1
-                    ? 'bg-[#8C2526] hover:bg-[#A32E30] text-white shadow-lg shadow-[#8C2526]/40 border border-[#B91C1C] ring-2 ring-[#B91C1C]/40 animate-pulse'
-                    : 'bg-[#131916] text-[#55635C] border border-[#1A231F] cursor-not-allowed opacity-60'
-                }`}
-                title={
-                  selectedCount === 1
-                    ? 'Discard the selected card to end turn'
-                    : 'Select exactly 1 card to discard'
-                }
-              >
-                <span>Discard Card</span>
-              </button>
+              {isMyTurn && turnPhase === 'DISCARD' && (
+                <>
+                  <button
+                    id="btn-discard"
+                    disabled={selectedCount !== 1}
+                    onClick={handleDiscardClick}
+                    className={`min-h-[44px] sm:min-h-[36px] px-4 py-1.5 text-xs sm:text-sm font-bold rounded-xl transition shadow-md flex items-center gap-1.5 cursor-pointer select-none ${
+                      selectedCount === 1
+                        ? 'bg-[#8C2526] hover:bg-[#A32E30] text-white shadow-lg shadow-[#8C2526]/40 border border-[#B91C1C] ring-2 ring-[#B91C1C]/40 animate-pulse'
+                        : 'bg-[#131916] text-[#55635C] border border-[#1A231F] cursor-not-allowed opacity-60'
+                    }`}
+                    title={
+                      selectedCount === 1
+                        ? 'Discard the selected card to end turn'
+                        : 'Select exactly 1 card to discard'
+                    }
+                  >
+                    <span>Discard Card</span>
+                  </button>
 
-              <button
-                id="btn-declare"
-                disabled={cards.length !== 14}
-                onClick={handleDeclareClick}
-                className={`min-h-[44px] sm:min-h-[36px] px-4 py-1.5 text-xs sm:text-sm font-extrabold rounded-xl transition shadow-md flex items-center gap-1.5 cursor-pointer select-none ${
-                  cards.length === 14
-                    ? 'bg-gradient-to-r from-[#D4AF37] to-[#C99C25] hover:from-[#E5C158] hover:to-[#D4AF37] text-[#0A0F0D] shadow-lg shadow-[#D4AF37]/30 ring-2 ring-[#D4AF37]/60 font-black font-display tracking-wider'
-                    : 'bg-[#131916] text-[#55635C] border border-[#1A231F] cursor-not-allowed opacity-60'
-                }`}
-                title={
-                  cards.length === 14
-                    ? 'Begin multi-step declaration'
-                    : 'Must draw a card (14 cards in hand) before declaring'
-                }
-              >
-                <CheckCircle2 className="w-4 h-4 text-[#0A0F0D]" />
-                <span>DECLARE</span>
-              </button>
-            </>
-          )}
-
-          {isMyTurn && turnPhase === 'DRAW' && (
-            <>
-              {totalPoints < maxPointLimit && (
-                <button
-                  id="btn-drop"
-                  type="button"
-                  onClick={handleDropClick}
-                  className="min-h-[44px] sm:min-h-[36px] px-4 py-1.5 bg-[#261011] hover:bg-[#351416] text-[#F87171] border border-[#7F1D1D] rounded-xl text-xs sm:text-sm font-black shadow-md transition cursor-pointer"
-                  title={`Drop this round for ${
-                    turnsTakenThisRound === 0 ? 20 : 40
-                  } points`}
-                >
-                  DROP ROUND
-                </button>
+                  <button
+                    id="btn-declare"
+                    disabled={cards.length !== 14}
+                    onClick={handleDeclareClick}
+                    className={`min-h-[44px] sm:min-h-[36px] px-4 py-1.5 text-xs sm:text-sm font-extrabold rounded-xl transition shadow-md flex items-center gap-1.5 cursor-pointer select-none ${
+                      cards.length === 14
+                        ? 'bg-gradient-to-r from-[#D4AF37] to-[#C99C25] hover:from-[#E5C158] hover:to-[#D4AF37] text-[#0A0F0D] shadow-lg shadow-[#D4AF37]/30 ring-2 ring-[#D4AF37]/60 font-black font-display tracking-wider'
+                        : 'bg-[#131916] text-[#55635C] border border-[#1A231F] cursor-not-allowed opacity-60'
+                    }`}
+                    title={
+                      cards.length === 14
+                        ? 'Begin multi-step declaration'
+                        : 'Must draw a card (14 cards in hand) before declaring'
+                    }
+                  >
+                    <CheckCircle2 className="w-4 h-4 text-[#0A0F0D]" />
+                    <span>DECLARE</span>
+                  </button>
+                </>
               )}
 
-              <div className="min-h-[44px] sm:min-h-[36px] px-3.5 py-1.5 bg-[#1D170A] border border-[#D4AF37]/50 text-[#D4AF37] text-xs font-bold rounded-xl flex items-center gap-2 animate-pulse shadow-md">
-                <span className="w-2 h-2 rounded-full bg-[#D4AF37] animate-ping" />
-                <span>
-                  Tap Draw or Discard pile above
-                </span>
-              </div>
+              {isMyTurn && turnPhase === 'DRAW' && (
+                <>
+                  {totalPoints < maxPointLimit && (
+                    <button
+                      id="btn-drop"
+                      type="button"
+                      onClick={handleDropClick}
+                      className="min-h-[44px] sm:min-h-[36px] px-4 py-1.5 bg-[#261011] hover:bg-[#351416] text-[#F87171] border border-[#7F1D1D] rounded-xl text-xs sm:text-sm font-black shadow-md transition cursor-pointer"
+                      title={`Drop this round for ${
+                        turnsTakenThisRound === 0 ? 20 : 40
+                      } points`}
+                    >
+                      DROP ROUND
+                    </button>
+                  )}
+
+                  <div className="min-h-[44px] sm:min-h-[36px] px-3.5 py-1.5 bg-[#1D170A] border border-[#D4AF37]/50 text-[#D4AF37] text-xs font-bold rounded-xl flex items-center gap-2 animate-pulse shadow-md">
+                    <span className="w-2 h-2 rounded-full bg-[#D4AF37] animate-ping" />
+                    <span>
+                      Tap Draw or Discard pile above
+                    </span>
+                  </div>
+                </>
+              )}
             </>
           )}
         </div>
       </div>
+
+      {/* Spectator Notice Banner */}
+      {isSpectator && (
+        <div className="mx-2 mb-2 p-2.5 rounded-xl bg-[#1C1214] border border-[#7F1D1D]/60 text-[#FCA5A5] text-xs flex items-center gap-2 shadow-md animate-in fade-in">
+          <Eye className="w-4 h-4 text-[#F87171] shrink-0" />
+          <span>You have dropped this round and are in <strong>Spectator Mode</strong>. Card actions and grouping are disabled until next round.</span>
+        </div>
+      )}
 
       {/* Informative Hint Banner if user tapped Show Joker without Rummy */}
       {hintMessage && (
