@@ -102,16 +102,19 @@ export interface Player {
   name: string;
   isHost: boolean;
   isBot: boolean;
-
-  // True while the player's current socket is connected.
   connected: boolean;
 
-  // Becomes true when this player's 30-second
-  // reconnection grace period expires.
-  //
-  // Once true, this player is permanently out of
-  // the current match and cannot reconnect to this room
-  // using the same player ID.
+  /**
+   * True only after this player disconnects while it is their turn,
+   * receives the full 30-second reconnection grace period, and
+   * fails to reconnect within that period.
+   *
+   * This is match-scoped:
+   * - they remain in the room/history
+   * - they no longer receive future turns
+   * - they are not dealt cards in future rounds
+   * - they cannot reconnect to this room again
+   */
   disconnectedForGame?: boolean;
 
   cards: Card[]; // Only populated for the requesting player or during round end!

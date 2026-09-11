@@ -280,7 +280,7 @@ const elapsedTurnSeconds =
   };
 
   return (
-    <div className="flex-[0_0_44%] sm:flex-1 min-h-0 flex flex-col justify-between relative overflow-hidden bg-[#0A0F0D] bg-[radial-gradient(ellipse_at_center,_var(--tw-gradient-stops))] from-[#121E19] via-[#0C1411] to-[#0A0F0D] text-[#EAECEB] pt-[env(safe-area-inset-top,0px)]">
+    <div className="flex-none sm:flex-1 flex flex-col justify-between relative overflow-hidden bg-[#0A0F0D] bg-[radial-gradient(ellipse_at_center,_var(--tw-gradient-stops))] from-[#121E19] via-[#0C1411] to-[#0A0F0D] text-[#EAECEB] pt-[env(safe-area-inset-top,0px)]">
 
       {/* Top Header Bar */}
       <header className="px-2.5 sm:px-6 py-2 bg-[#0B100E]/95 backdrop-blur border-b border-[#1E2B24] flex items-center justify-between z-20">
@@ -376,7 +376,7 @@ const elapsedTurnSeconds =
       </header>
 
 {/* Center Table Surface */}
-<div className="flex-1 min-h-0 flex flex-col items-center px-2 sm:px-4 py-2 sm:py-3 relative overflow-y-auto overscroll-contain touch-pan-y">
+<div className="flex-none sm:flex-1 flex flex-col items-center px-2 sm:px-4 py-2 sm:py-3 relative overflow-visible sm:overflow-y-auto">
 
       {/* Outside Table Felt Surface: Comprehensive Room & Game Status Bar */}
       <div className="w-full max-w-3xl px-2 sm:px-4 mb-2 z-20 shrink-0">
@@ -447,7 +447,7 @@ const elapsedTurnSeconds =
       </div>
 
   {/* Table Felt Surface */}
-  <div className="w-full max-w-3xl min-h-0 sm:min-h-[570px] bg-gradient-to-b from-[#11241C] via-[#0E1C16] to-[#0A1410] border-2 border-[#263D31] ring-1 ring-[#D4AF37]/20 rounded-2xl sm:rounded-3xl p-3 sm:p-5 shadow-2xl relative flex flex-col items-center justify-center shadow-black/80 overflow-visible">
+  <div className="w-full max-w-3xl h-[430px] sm:h-auto sm:min-h-[570px] bg-gradient-to-b from-[#11241C] via-[#0E1C16] to-[#0A1410] border-2 border-[#263D31] ring-1 ring-[#D4AF37]/20 rounded-2xl sm:rounded-3xl p-3 sm:p-5 shadow-2xl relative flex flex-col items-center justify-center shadow-black/80 overflow-visible">
           {/* =======================================================
               Players Around The Table
           ======================================================== */}

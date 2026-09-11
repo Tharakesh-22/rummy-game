@@ -15,7 +15,7 @@ import {
   discardCardViaSocket,
   declareHandViaSocket,
   sendChatViaSocket,
-  requestRevealHiddenJokerViaSocket,
+  requestRevealHiddenJokerViaSocket, 
   continueTurnOrderViaSocket,
   leaveRoomViaSocket,
 } from './socket';
@@ -363,7 +363,7 @@ export default function App() {
   );
 
   return (
-    <div className="w-full h-[100dvh] min-h-0 flex flex-col bg-[#0A0F0D] text-[#EAECEB] font-sans select-none overflow-hidden">
+    <div className="w-full min-h-[100dvh] flex flex-col bg-[#0A0F0D] text-[#EAECEB] font-sans select-none overflow-x-hidden overflow-y-auto">
       {/* Network Connection Warning */}
       {!isConnected && (
         <div className="bg-[#9E2A2B] text-white text-xs font-bold py-1.5 px-4 text-center flex items-center justify-center gap-2 z-50 animate-pulse border-b border-[#D4AF37]/30">
@@ -394,7 +394,7 @@ export default function App() {
           initialRoomCode={urlRoomCode}
         />
       ) : (
-        <div className="flex-1 flex flex-col h-full min-h-0 overflow-hidden">
+        <div className="flex-1 flex flex-col min-h-0 sm:h-full overflow-visible sm:overflow-hidden">
           {/* Virtual Card Table (Center) */}
           <GameTable
             roomState={roomState}
