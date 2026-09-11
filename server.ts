@@ -42,6 +42,13 @@ async function startServer() {
     });
   });
 
+  app.get('/healthz', (_req, res) => {
+    res.status(200).json({
+      status: 'ok',
+      timestamp: Date.now(),
+    });
+  });
+
   app.get('/api/run-tests', (_req, res) => {
     const testResults = runAutomatedTests();
     const passedCount = testResults.filter((t) => t.passed).length;
