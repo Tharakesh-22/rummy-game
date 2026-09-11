@@ -692,7 +692,7 @@ export const FinalReviewModal: React.FC<FinalReviewModalProps> = ({
                     </span>
                   </div>
 
-                  <div className="flex items-center -space-x-4 overflow-x-auto py-2 px-2 bg-[#080D0A] border border-[#1C2822] rounded-2xl min-h-[105px] touch-pan-x overscroll-x-contain">
+                  <div className="flex items-center gap-1 sm:-space-x-4 overflow-x-auto overflow-y-visible py-2 px-2 bg-[#080D0A] border border-[#1C2822] rounded-2xl min-h-[105px] touch-pan-x overscroll-x-contain scrollbar-thin">
                     {myCards.map((card) => (
                       <div
                         key={card.id}
@@ -1003,7 +1003,7 @@ export const FinalReviewModal: React.FC<FinalReviewModalProps> = ({
                           {/* =================================================
                               CARDS
                           ================================================== */}
-                          <div className="flex items-center -space-x-4 py-1 px-1 min-h-[90px] overflow-x-auto scrollbar-thin touch-pan-x overscroll-x-contain">
+                          <div className="flex items-center gap-1 sm:-space-x-4 py-1 px-1 min-h-[90px] overflow-x-auto overflow-y-visible scrollbar-thin touch-pan-x overscroll-x-contain">
                             {groupCards.map(
                               (card) => {
                                 const isSelected =
