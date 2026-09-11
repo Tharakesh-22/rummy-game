@@ -429,7 +429,7 @@ export const HandView: React.FC<HandViewProps> = ({
       : null;
 
   return (
-    <div className="w-full bg-[#0B100E]/98 backdrop-blur border-t border-[#1C2822] p-2 sm:p-3 text-[#EAECEB] pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+    <div className="w-full shrink-0 max-h-[52vh] sm:max-h-none overflow-y-auto overscroll-contain touch-pan-y bg-[#0B100E]/98 backdrop-blur border-t border-[#1C2822] p-2 sm:p-3 text-[#EAECEB] pb-[max(0.75rem,env(safe-area-inset-bottom))]">
       {/* Mobile-Responsive Action Bar */}
       <div className="flex flex-wrap items-center justify-between gap-2 mb-2 pb-2 border-b border-[#1A2620]">
         {/* Left Side: Grouping & Sorting Controls */}
@@ -690,7 +690,7 @@ export const HandView: React.FC<HandViewProps> = ({
       )}
 
       {/* Card Groups Container with Touch-Friendly Horizontal Scroll */}
-      <div className="flex items-start gap-2.5 sm:gap-4 overflow-x-auto pb-2 scrollbar-thin touch-pan-x">
+      <div className="flex items-start gap-2.5 sm:gap-4 overflow-x-auto pb-3 scrollbar-thin touch-pan-x overscroll-x-contain">
         {cardGroups.map((groupCardIds, groupIndex) => {
           const groupCards = groupCardIds
             .map((id) => cardMap.get(id))
