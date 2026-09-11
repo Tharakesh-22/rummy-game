@@ -429,9 +429,9 @@ export const HandView: React.FC<HandViewProps> = ({
       : null;
 
   return (
-    <div className="w-full shrink-0 max-h-[52vh] sm:max-h-none overflow-y-auto overscroll-contain touch-pan-y bg-[#0B100E]/98 backdrop-blur border-t border-[#1C2822] p-2 sm:p-3 text-[#EAECEB] pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+    <div className="w-full flex-1 min-h-0 sm:flex-none sm:max-h-none overflow-y-auto overscroll-y-contain touch-pan-y bg-[#0B100E]/98 backdrop-blur border-t border-[#1C2822] p-2 sm:p-3 text-[#EAECEB] pb-[max(0.75rem,env(safe-area-inset-bottom))]">
       {/* Mobile-Responsive Action Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 mb-2 pb-2 border-b border-[#1A2620]">
+      <div className="sticky top-0 z-40 flex flex-wrap items-center justify-between gap-2 mb-2 pb-2 border-b border-[#1A2620] bg-[#0B100E]/98 backdrop-blur py-1">
         {/* Left Side: Grouping & Sorting Controls */}
         <div className="flex items-center flex-wrap gap-1.5 sm:gap-2">
           <span className="text-[11px] sm:text-xs font-semibold uppercase tracking-wider text-[#8FA399]">
@@ -690,7 +690,7 @@ export const HandView: React.FC<HandViewProps> = ({
       )}
 
       {/* Card Groups Container with Touch-Friendly Horizontal Scroll */}
-      <div className="flex items-start gap-2.5 sm:gap-4 overflow-x-auto pb-3 scrollbar-thin touch-pan-x overscroll-x-contain">
+      <div className="flex items-start gap-2.5 sm:gap-4 overflow-x-auto overflow-y-visible pb-3 scrollbar-thin touch-pan-x overscroll-x-contain">
         {cardGroups.map((groupCardIds, groupIndex) => {
           const groupCards = groupCardIds
             .map((id) => cardMap.get(id))
@@ -755,7 +755,7 @@ export const HandView: React.FC<HandViewProps> = ({
               </div>
 
               {/* Cards Row in this group */}
-              <div className="flex items-center -space-x-3 sm:-space-x-4 py-1 px-1 min-h-[95px] sm:min-h-[110px]">
+              <div className="flex items-center gap-1 sm:-space-x-4 py-1 px-1 min-h-[95px] sm:min-h-[110px] overflow-x-auto overflow-y-visible scrollbar-thin touch-pan-x overscroll-x-contain">
                 {groupCards.map((card) => {
                   const isSelected =
                     selectedCardIds.has(card.id);
