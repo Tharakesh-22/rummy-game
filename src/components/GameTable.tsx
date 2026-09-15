@@ -645,7 +645,7 @@ const elapsedTurnSeconds =
           </div>
 
           {/* Card Piles & Wild Joker Display */}
-          <div className="flex items-center justify-center gap-4 sm:gap-8 my-auto py-2">
+          <div className="relative z-[40] flex items-center justify-center gap-4 sm:gap-8 my-auto py-2">
 
             {/* Draw / Closed Pile */}
             <div className="flex flex-col items-center gap-1">
