@@ -250,6 +250,13 @@ export interface GameRoomState {
     card?: Card;
     timestamp: number;
   };
+  lastDrawAction?: {
+    type: 'DRAW_CLOSED' | 'DRAW_OPEN';
+    playerId: string;
+    playerName: string;
+    card?: Card;
+    timestamp: number;
+  };
   roundResult: RoundResult | null;
   chatMessages: ChatMessage[];
   submittedPlayerIds?: string[];

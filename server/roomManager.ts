@@ -60,6 +60,7 @@ interface ServerRoom {
   turnOrderTimer?: NodeJS.Timeout;
   isProcessingReveal?: boolean;
   lastAction?: GameRoomState['lastAction'];
+  lastDrawAction?: GameRoomState['lastDrawAction'];
   roundResult: GameRoomState['roundResult'];
   chatMessages: ChatMessage[];
   turnTimer?: NodeJS.Timeout;
@@ -715,8 +716,7 @@ private finalizeForConnectedSurvivor(
 }
 
   public handleDisconnect(socketId: string) {
-  const info =
-    this.socketToPlayer.get(socketId);
+  const info = this.socketToPlayer.get(socketId);
 
   if (!info) {
     return;
@@ -724,21 +724,20 @@ private finalizeForConnectedSurvivor(
 
   const { roomCode, playerId } = info;
 
-  const room =
-    this.rooms.get(roomCode);
+  const room = this.rooms.get(roomCode);
 
   if (!room) {
     this.socketToPlayer.delete(socketId);
     return;
   }
 
-  const player =
-    room.players.find(
-      (p) => p.id === playerId
-    );
+  const player = room.players.find(
+    (p) => p.id === playerId
+  );
 
-  // Ignore stale socket disconnects after the player
-  // has already reconnected using a newer socket.
+  // Ignore stale disconnect events from an older socket.
+  // This is important when the player reconnects quickly and
+  // receives a new Socket.IO connection.
   if (
     !player ||
     player.socketId !== socketId
@@ -748,7 +747,6 @@ private finalizeForConnectedSurvivor(
   }
 
   player.connected = false;
-
   this.socketToPlayer.delete(socketId);
 
   this.addSystemMessage(
@@ -756,33 +754,64 @@ private finalizeForConnectedSurvivor(
     `${player.name} got disconnected.`
   );
 
+  // ---------------------------------------------------------
+  // HOST TRANSFER
+  // ---------------------------------------------------------
+  //
+  // Host authority must never disappear just because the
+  // current host lost their connection.
+  //
+  // The next eligible connected player receives host control.
+  //
   const wasHost = player.isHost;
+
   if (wasHost) {
-    this.transferHostToNextEligiblePlayer(room, player.id);
+    this.transferHostToNextEligiblePlayer(
+      room,
+      player.id
+    );
   }
 
-  // -------------------------------
+  // ---------------------------------------------------------
   // NORMAL PLAY
-  // -------------------------------
+  // ---------------------------------------------------------
   if (room.phase === 'PLAYING') {
     const currentPlayer =
       room.players[room.activePlayerIndex];
 
-    // If the disconnected player is the current turn player,
-    // give them the 30-second reconnection grace period.
+    // IMPORTANT:
+    //
+    // A disconnected player who is NOT currently taking
+    // their turn does NOT get a grace timer.
+    //
+    // Their disconnect must not interrupt the current player.
+    //
+    // They remain eligible to reconnect at any time while
+    // the match is still in progress.
+    //
+    // Only when their actual turn arrives do we start the
+    // 30-second grace period.
     if (
-      currentPlayer?.id === player.id
+      currentPlayer?.id === player.id &&
+      player.status === 'ACTIVE' &&
+      !player.disconnectedForGame &&
+      !player.hasDroppedThisRound
     ) {
-      this.startReconnectionGracePeriod(room, player);
+      this.startReconnectionGracePeriod(
+        room,
+        player
+      );
     }
 
+    // Never end the match merely because somebody disconnected.
+    // Never change the turn for a non-current disconnected player.
     this.broadcastRoomState(roomCode);
     return;
   }
 
-  // -------------------------------
+  // ---------------------------------------------------------
   // FINAL REVIEW
-  // -------------------------------
+  // ---------------------------------------------------------
   if (
     room.awaitingFinalReview &&
     room.finalReviewState
@@ -792,13 +821,9 @@ private finalizeForConnectedSurvivor(
       player
     );
 
-    // If only one connected non-dropped player
-    // remains, immediately finish the match.
     if (
       !this.finalizeForConnectedSurvivor(room)
     ) {
-      // Otherwise automatically process the
-      // disconnected review and continue.
       this.processReviewQueue(room);
     }
   }
@@ -806,9 +831,32 @@ private finalizeForConnectedSurvivor(
   this.broadcastRoomState(roomCode);
 }
 
-  private startReconnectionGracePeriod(room: ServerRoom, player: Player) {
-    if (room.phase !== 'PLAYING') return;
+  private startReconnectionGracePeriod(
+    room: ServerRoom,
+    player: Player
+  ) {
+    if (room.phase !== 'PLAYING') {
+      return;
+    }
 
+    // A permanently disconnected player can never receive
+    // another grace period.
+    if (player.disconnectedForGame) {
+      return;
+    }
+
+    // Grace is only valid for the player whose turn it is.
+    const currentPlayer = room.players[room.activePlayerIndex];
+    if (currentPlayer?.id !== player.id) {
+      return;
+    }
+
+    // A dropped player cannot receive a turn.
+    if (player.status !== 'ACTIVE' || player.hasDroppedThisRound) {
+      return;
+    }
+
+    // There should only ever be one active turn/grace period.
     if (room.graceTimer) {
       clearTimeout(room.graceTimer);
       room.graceTimer = undefined;
@@ -825,33 +873,46 @@ private finalizeForConnectedSurvivor(
     room.graceTimer = setTimeout(() => {
       this.handleGracePeriodExpired(room.roomCode, player.id);
     }, 30000);
+
+    // Immediately tell all connected players that
+    // the current turn is waiting for this player.
+    this.broadcastRoomState(room.roomCode);
   }
 
-  private handleGracePeriodExpired(
-    roomCode: string,
-    playerId: string
-  ) {
+  private handleGracePeriodExpired(roomCode: string, playerId: string) {
     const room = this.rooms.get(roomCode);
-    if (!room) return;
+    if (!room) {
+      return;
+    }
 
+    // Ignore an old timer if another grace period has already replaced it.
     if (room.gracePeriodPlayerId !== playerId) {
       return;
     }
 
-    const player = room.players.find(
-      (p) => p.id === playerId
-    );
-
-    if (!player || player.connected) {
+    const player = room.players.find((p) => p.id === playerId);
+    if (!player) {
       room.gracePeriodPlayerId = null;
       room.gracePeriodExpiresAt = null;
       room.graceTimer = undefined;
       return;
     }
 
-    // The player failed to reconnect within the full 30 seconds.
-    // From this point onward they are permanently disconnected
-    // for this match and can never reclaim their turn.
+    // Player reconnected before the timer expired.
+    if (player.connected) {
+      room.gracePeriodPlayerId = null;
+      room.gracePeriodExpiresAt = null;
+      room.graceTimer = undefined;
+      this.broadcastRoomState(roomCode);
+      return;
+    }
+
+    // ---------------------------------------------------------
+    // 30 SECONDS EXPIRED
+    // ---------------------------------------------------------
+    //
+    // From this point onward the player is permanently
+    // disconnected for THIS GAME.
     player.disconnectedForGame = true;
     player.connected = false;
 
@@ -861,22 +922,29 @@ private finalizeForConnectedSurvivor(
 
     this.addSystemMessage(
       room,
-      `⛔ ${player.name}'s 30-second reconnection grace period expired. They are disconnected for the rest of this game.`
+      `⛔ ${player.name}'s 30-second reconnection grace period expired. They are disconnected for the rest of this game and cannot rejoin this room.`
     );
 
-    // The disconnected player must never remain the host.
+    // A permanently disconnected player cannot remain host.
     if (player.isHost) {
-      this.transferHostToNextEligiblePlayer(
-        room,
-        player.id
-      );
+      this.transferHostToNextEligiblePlayer(room, player.id);
     }
 
-    // If this player was the current turn player,
-    // advance immediately to the next eligible player.
-    const currentPlayer =
-      room.players[room.activePlayerIndex];
+    // If only one eligible player remains in this round, they immediately win the round
+    const remainingEligible = room.players.filter(
+      (p) => p.status === 'ACTIVE' && !p.hasDroppedThisRound && !p.disconnectedForGame
+    );
 
+    if (remainingEligible.length === 1) {
+      this.finalizeRoundScoring(room, remainingEligible[0].id);
+      this.broadcastRoomState(roomCode);
+      return;
+    }
+
+    // ---------------------------------------------------------
+    // SKIP THE EXPIRED PLAYER'S TURN
+    // ---------------------------------------------------------
+    const currentPlayer = room.players[room.activePlayerIndex];
     if (currentPlayer?.id === playerId) {
       this.advanceTurn(room);
       this.checkTriggerBotTurn(room);
@@ -1083,6 +1151,7 @@ private finalizeForConnectedSurvivor(
     room.roundResult = null;
     room.finalReviewState = null;
     room.lastAction = undefined;
+    room.lastDrawAction = undefined;
     room.isProcessingDeclaration = false;
     room.isProcessingReveal = false;
     room.finalHandSubmissions = new Map();
@@ -1443,6 +1512,14 @@ if (room.drawPile.length === 0) {
       playerId: currentPlayer.id,
       playerName: currentPlayer.name,
       card: pile === 'open' ? drawnCard : undefined, // only open card is publicly known
+      timestamp: Date.now(),
+    };
+
+    room.lastDrawAction = {
+      type: pile === 'closed' ? 'DRAW_CLOSED' : 'DRAW_OPEN',
+      playerId: currentPlayer.id,
+      playerName: currentPlayer.name,
+      card: pile === 'open' ? drawnCard : undefined,
       timestamp: Date.now(),
     };
 
@@ -1875,12 +1952,30 @@ public playerReshuffleRound(
   };
 
   const remainingRoundPlayers = room.players.filter(
-    (p) => p.status === 'ACTIVE' && !p.hasDroppedThisRound
+    (p) => p.status === 'ACTIVE' && !p.hasDroppedThisRound && !p.disconnectedForGame
   );
 
-  // If everyone else has dropped, the last remaining player wins the round.
+  const connectedActiveRemaining = remainingRoundPlayers.filter((p) => p.connected);
+
+  // If everyone else has dropped or is permanently disconnected, the last remaining player wins the round.
   if (remainingRoundPlayers.length === 1) {
     this.finalizeRoundScoring(room, remainingRoundPlayers[0].id);
+    this.broadcastRoomState(roomCode);
+    return { success: true };
+  }
+
+  // If another player dropped and only one connected active player remains (while the other is disconnected),
+  // that remaining active player is declared winner of this round, and the disconnected player is permanently skipped.
+  if (connectedActiveRemaining.length === 1) {
+    const disconnectedPlayers = remainingRoundPlayers.filter((p) => !p.connected);
+    for (const dp of disconnectedPlayers) {
+      dp.disconnectedForGame = true;
+      this.addSystemMessage(
+        room,
+        `⛔ ${dp.name} was disconnected and is skipped for the rest of this game.`
+      );
+    }
+    this.finalizeRoundScoring(room, connectedActiveRemaining[0].id);
     this.broadcastRoomState(roomCode);
     return { success: true };
   }
@@ -2983,14 +3078,26 @@ if (!validation.valid || !validation.cards) {
       attempts++;
     }
 
-    if (nextPlayerId) {
-      const pIndex = room.players.findIndex((p) => p.id === nextPlayerId);
-      if (pIndex !== -1) {
-        room.activePlayerIndex = pIndex;
-      }
-    } else {
-      room.activePlayerIndex = (room.activePlayerIndex + 1) % room.players.length;
-    }
+   if (nextPlayerId) {
+  const pIndex = room.players.findIndex(
+    (p) => p.id === nextPlayerId
+  );
+
+  if (pIndex !== -1) {
+    room.activePlayerIndex = pIndex;
+  }
+} else {
+  // There is no eligible player who can take another turn.
+  const activeNonDropped = room.players.filter(
+    (p) => p.status === 'ACTIVE' && !p.hasDroppedThisRound && !p.disconnectedForGame
+  );
+  if (activeNonDropped.length === 1) {
+    this.finalizeRoundScoring(room, activeNonDropped[0].id);
+    this.broadcastRoomState(room.roomCode);
+    return;
+  }
+  return;
+}
 
     const nextPlayer = room.players[room.activePlayerIndex];
 
@@ -3239,6 +3346,7 @@ const reshuffleAvailableForPlayer =
       hiddenJokerState: room.hiddenJokerState,
       turnOrderSelection: room.turnOrderSelection,
       lastAction: room.lastAction,
+      lastDrawAction: room.lastDrawAction,
       roundResult: room.roundResult,
       chatMessages: room.chatMessages,
       submittedPlayerIds: room.submittedPlayerIds || [],

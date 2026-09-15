@@ -760,6 +760,34 @@ const elapsedTurnSeconds =
                       roomState.wildJokerCard
                     )} is Wild`}
               </span>
+
+              {/* Draw Pile / Open Pile indicator below Wild Joker rank */}
+              {(() => {
+                const drawAction =
+                  roomState.lastDrawAction ||
+                  (roomState.lastAction?.type === 'DRAW_CLOSED' ||
+                  roomState.lastAction?.type === 'DRAW_OPEN'
+                    ? roomState.lastAction
+                    : null);
+
+                if (!drawAction) return null;
+
+                const isDrawClosed = drawAction.type === 'DRAW_CLOSED';
+
+                return (
+                  <div
+                    id="draw-source-indicator"
+                    className="mt-1 px-2 py-0.5 bg-[#090D0B]/90 border border-[#1E2E25] rounded-full text-[9px] sm:text-[10px] text-[#9FB3A8] flex items-center justify-center gap-1 text-center whitespace-nowrap shadow-sm"
+                  >
+                    <span className="font-semibold text-[#D4AF37] max-w-[80px] truncate">
+                      {drawAction.playerName}
+                    </span>
+                    <span className="text-[#B5C4BC]">
+                      {isDrawClosed ? 'drew from Draw Pile' : 'drew from Open Pile'}
+                    </span>
+                  </div>
+                );
+              })()}
             </div>
 
             {/* Discard / Open Pile */}
@@ -912,33 +940,22 @@ const elapsedTurnSeconds =
             </div>
           )}
 
-          {/* Last Action Subtitle */}
-          {roomState.lastAction && (
+          {/* Last Action Subtitle (Draw actions are shown under the Wild Joker) */}
+          {roomState.lastAction &&
+            roomState.lastAction.type !== 'DRAW_CLOSED' &&
+            roomState.lastAction.type !== 'DRAW_OPEN' && (
             <div className="mt-2.5 px-3 py-0.5 bg-[#090D0B]/80 border border-[#1E2E25] rounded-full text-[10px] sm:text-[11px] text-[#9FB3A8] flex items-center gap-1.5">
               <span className="font-semibold text-[#D4AF37]">
                 {roomState.lastAction.playerName}
               </span>
 
               <span>
-                {roomState.lastAction.type ===
-                  'DRAW_CLOSED' &&
-                  'drew from closed pile'}
-
-                {roomState.lastAction.type ===
-                  'DRAW_OPEN' &&
-                  'picked from discard pile'}
-
-                {roomState.lastAction.type ===
-                  'DISCARD' &&
+                {roomState.lastAction.type === 'DISCARD' &&
                   `discarded ${roomState.lastAction.card?.rank}${roomState.lastAction.card?.suit ? SUIT_SYMBOLS[roomState.lastAction.card.suit] : ''}`}
 
-                {roomState.lastAction.type ===
-                  'DROP' &&
-                  'dropped this round'}
+                {roomState.lastAction.type === 'DROP' && 'dropped this round'}
 
-                {roomState.lastAction.type ===
-                  'DECLARE' &&
-                  'declared hand!'}
+                {roomState.lastAction.type === 'DECLARE' && 'declared hand!'}
               </span>
             </div>
           )}

@@ -394,7 +394,7 @@ export default function App() {
           initialRoomCode={urlRoomCode}
         />
       ) : (
-        <div className="flex-1 flex flex-col min-h-0 sm:h-full overflow-visible sm:overflow-hidden">
+        <div className="flex-none sm:flex-1 flex flex-col min-h-0 sm:h-full overflow-visible sm:overflow-hidden w-full min-w-0">
           {/* Virtual Card Table (Center) */}
           <GameTable
             roomState={roomState}
