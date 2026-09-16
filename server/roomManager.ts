@@ -61,6 +61,7 @@ interface ServerRoom {
   isProcessingReveal?: boolean;
   lastAction?: GameRoomState['lastAction'];
   lastDrawAction?: GameRoomState['lastDrawAction'];
+  lastDiscardAction?: GameRoomState['lastDiscardAction'];
   roundResult: GameRoomState['roundResult'];
   chatMessages: ChatMessage[];
   turnTimer?: NodeJS.Timeout;
@@ -176,43 +177,46 @@ export class RoomManager {
     };
   }
 
-  // Check if player is reconnecting
-  const existingPlayer = room.players.find(
+  // Check if player is reconnecting by exact playerId
+  let existingPlayer = room.players.find(
     (p) => p.id === playerId
   );
 
+  // If not found by playerId, compare with player details stored on the server:
+  // Match by player name (case-insensitive) for any player in this room
+  const trimmedName = playerName.trim();
+  if (!existingPlayer && trimmedName) {
+    const nameMatch = room.players.find(
+      (p) => p.name.trim().toLowerCase() === trimmedName.toLowerCase()
+    );
+    if (nameMatch) {
+      console.log(
+        `[joinRoom] Reconnecting player matched by stored name: "${trimmedName}" -> existing player ${nameMatch.id}`
+      );
+      existingPlayer = nameMatch;
+    }
+  }
+
   if (existingPlayer) {
-    // A player who exhausted the 30-second reconnection grace period
-    // is permanently disconnected for this match and cannot rejoin.
+    // If the player disconnected and is reconnecting (e.g. accidentally closed browser on mobile),
+    // restore their active status so they can resume playing.
     if (existingPlayer.disconnectedForGame) {
-      return {
-        success: false,
-        error:
-          'Your 30-second reconnection grace period expired. You are disconnected for the rest of this game and cannot rejoin this room.',
-      };
+      existingPlayer.disconnectedForGame = false;
+      this.addSystemMessage(
+        room,
+        `🔄 ${existingPlayer.name} reconnected to the room.`
+      );
     }
 
-    // Do not allow a second live socket to control the same player if the original socket is still genuinely connected.
+    // Clean up previous socket if different
     if (
-      existingPlayer.connected &&
       existingPlayer.socketId &&
       existingPlayer.socketId !== socketId
     ) {
       const oldSocket = this.io.sockets.sockets.get(existingPlayer.socketId);
       if (oldSocket && oldSocket.connected) {
-        return {
-          success: false,
-          error:
-            'This player is already connected to the room.',
-        };
+        oldSocket.leave(room.roomCode);
       }
-    }
-
-    // Remove the old socket mapping when reconnecting.
-    if (
-      existingPlayer.socketId &&
-      existingPlayer.socketId !== socketId
-    ) {
       this.socketToPlayer.delete(
         existingPlayer.socketId
       );
@@ -231,11 +235,12 @@ export class RoomManager {
       existingPlayer.isHost = false;
     }
 
+    // CRITICAL: Map socketId to existingPlayer.id so server authentication uses the authoritative player ID
     this.socketToPlayer.set(
       socketId,
       {
         roomCode: room.roomCode,
-        playerId,
+        playerId: existingPlayer.id,
       }
     );
 
@@ -1152,6 +1157,7 @@ private finalizeForConnectedSurvivor(
     room.finalReviewState = null;
     room.lastAction = undefined;
     room.lastDrawAction = undefined;
+    room.lastDiscardAction = undefined;
     room.isProcessingDeclaration = false;
     room.isProcessingReveal = false;
     room.finalHandSubmissions = new Map();
@@ -1561,6 +1567,14 @@ if (room.drawPile.length === 0) {
     room.discardPile.push(discardedCard);
 
     room.lastAction = {
+      type: 'DISCARD',
+      playerId: currentPlayer.id,
+      playerName: currentPlayer.name,
+      card: discardedCard,
+      timestamp: Date.now(),
+    };
+
+    room.lastDiscardAction = {
       type: 'DISCARD',
       playerId: currentPlayer.id,
       playerName: currentPlayer.name,
@@ -3347,6 +3361,7 @@ const reshuffleAvailableForPlayer =
       turnOrderSelection: room.turnOrderSelection,
       lastAction: room.lastAction,
       lastDrawAction: room.lastDrawAction,
+      lastDiscardAction: room.lastDiscardAction,
       roundResult: room.roundResult,
       chatMessages: room.chatMessages,
       submittedPlayerIds: room.submittedPlayerIds || [],

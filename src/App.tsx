@@ -4,6 +4,11 @@ import {
   getSocket,
   getOrCreatePlayerId,
   getStoredPlayerName,
+  setStoredPlayerName,
+  setAuthoritativePlayerId,
+  saveRoomSession,
+  getLastRoomSession,
+  clearRoomSession,
   createRoomViaSocket,
   joinRoomViaSocket,
   addBotViaSocket,
@@ -36,7 +41,7 @@ import { SelectOpenPileRummyModal } from './components/SelectOpenPileRummyModal'
 import { AlertCircle, WifiOff } from 'lucide-react';
 
 export default function App() {
-  const [myPlayerId] = useState<string>(getOrCreatePlayerId);
+  const [myPlayerId, setMyPlayerId] = useState<string>(getOrCreatePlayerId);
   const [roomState, setRoomState] = useState<GameRoomState | null>(null);
   const [isConnected, setIsConnected] = useState<boolean>(true);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -77,26 +82,29 @@ export default function App() {
     const socket = getSocket();
 
     const reconnectToExistingRoom = () => {
-  const currentCode =
-    sessionStorage.getItem('rummy_current_room');
+      const lastSession = getLastRoomSession();
+      const currentCode =
+        sessionStorage.getItem('rummy_current_room') ||
+        lastSession?.roomCode ||
+        '';
 
-  const savedName = getStoredPlayerName();
+      const savedName = getStoredPlayerName() || lastSession?.playerName || '';
+      const effectivePlayerId = lastSession?.playerId || myPlayerId;
 
-  // If this page was opened from a shared room link,
-  // only reconnect automatically if this browser tab
-  // has already joined that exact room.
-  if (code && currentCode !== code) {
-    return;
-  }
+      // If this page was opened from a shared room link,
+      // only reconnect automatically if the code matches.
+      if (code && currentCode !== code) {
+        return;
+      }
 
-  if (currentCode && savedName) {
-    joinRoomViaSocket(
-      currentCode,
-      savedName,
-      myPlayerId
-    );
-  }
-};
+      if (currentCode && savedName) {
+        joinRoomViaSocket(
+          currentCode,
+          savedName,
+          effectivePlayerId
+        );
+      }
+    };
 
     socket.on('connect', () => {
       setIsConnected(true);
@@ -130,13 +138,37 @@ export default function App() {
     window.addEventListener('focus', handleVisibilityOrFocusChange);
     window.addEventListener('online', handleOnline);
 
+    socket.on('room:joined', (data: { roomCode: string; playerId: string; player?: any }) => {
+      if (data.playerId && data.playerId !== myPlayerId) {
+        setMyPlayerId(data.playerId);
+        setAuthoritativePlayerId(data.playerId);
+      }
+      if (data.player?.name) {
+        setStoredPlayerName(data.player.name);
+        saveRoomSession(data.roomCode, data.playerId, data.player.name);
+      }
+    });
+
     socket.on('room:state', (state: GameRoomState) => {
       setRoomState(state);
 
       setIsStartingNextRound(false);
 
-      // Keep the current room only for this browser tab.
-      sessionStorage.setItem('rummy_current_room', state.roomCode);
+      // Verify and sync player identity with server room state
+      const currentSavedName = getStoredPlayerName().trim().toLowerCase();
+      const matchedPlayer =
+        state.players.find((p) => p.id === myPlayerId) ||
+        (currentSavedName ? state.players.find((p) => p.name.trim().toLowerCase() === currentSavedName) : null);
+
+      if (matchedPlayer) {
+        if (matchedPlayer.id !== myPlayerId) {
+          setMyPlayerId(matchedPlayer.id);
+          setAuthoritativePlayerId(matchedPlayer.id);
+        }
+        saveRoomSession(state.roomCode, matchedPlayer.id, matchedPlayer.name);
+      } else {
+        sessionStorage.setItem('rummy_current_room', state.roomCode);
+      }
 
       // Auto-close open pile rummy modal when draw phase ends or round shifts
       if (state.turnPhase === 'DISCARD' || state.phase !== 'PLAYING') {
@@ -338,8 +370,11 @@ export default function App() {
   };
 
   const handleConfirmLeaveRoom = () => {
-    if (roomState && myPlayerId) {
-      leaveRoomViaSocket(roomState.roomCode, myPlayerId);
+    if (roomState) {
+      if (myPlayerId) {
+        leaveRoomViaSocket(roomState.roomCode, myPlayerId);
+      }
+      clearRoomSession(roomState.roomCode);
     }
     sessionStorage.removeItem('rummy_current_room');
     sessionStorage.removeItem('rummy_player_id');

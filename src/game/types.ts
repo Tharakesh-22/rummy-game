@@ -257,6 +257,13 @@ export interface GameRoomState {
     card?: Card;
     timestamp: number;
   };
+  lastDiscardAction?: {
+    type: 'DISCARD';
+    playerId: string;
+    playerName: string;
+    card: Card;
+    timestamp: number;
+  };
   roundResult: RoundResult | null;
   chatMessages: ChatMessage[];
   submittedPlayerIds?: string[];

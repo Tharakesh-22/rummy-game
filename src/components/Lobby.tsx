@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { GameRoomState, GameSettings, JokerMode } from '../game/types';
 import { getDeckCountForPlayerCount, createDeck } from '../game/deck';
+import { getLastRoomSession } from '../socket';
 import {
   Users,
   Copy,
@@ -13,6 +14,7 @@ import {
   Share2,
   ShieldCheck,
   BookOpen,
+  RotateCcw,
 } from 'lucide-react';
 
 interface LobbyProps {
@@ -283,6 +285,36 @@ export const Lobby: React.FC<LobbyProps> = ({
             Play real-time multiplayer 13-card rummy with friends using custom RUMMY, SECONDS, and DUPLICATE SETS rules.
           </p>
         </div>
+
+        {/* Ongoing Match Reconnect Banner (for mobile browser reopen or page refresh) */}
+        {(() => {
+          const session = getLastRoomSession();
+          if (!session) return null;
+          return (
+            <div
+              id="reconnect-banner"
+              className="mb-5 p-3.5 bg-[#14221C] border border-[#2E4A3B] rounded-2xl flex items-center justify-between gap-3 shadow-lg"
+            >
+              <div className="text-left">
+                <span className="text-[10px] uppercase font-bold tracking-wider text-[#52B788] block">
+                  Active Match Found
+                </span>
+                <p className="text-xs sm:text-sm font-bold text-[#FAFBFB]">
+                  Room <span className="text-[#D4AF37]">{session.roomCode}</span>
+                  {session.playerName ? ` (${session.playerName})` : ''}
+                </p>
+              </div>
+              <button
+                id="btn-reconnect-ongoing"
+                onClick={() => onJoinRoom(session.roomCode, session.playerName || playerName)}
+                className="px-3.5 py-2 bg-[#52B788] hover:bg-[#40916C] text-[#0A0F0D] text-xs font-bold rounded-xl transition flex items-center gap-1.5 shadow-md shadow-[#52B788]/20 cursor-pointer whitespace-nowrap"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>Reconnect</span>
+              </button>
+            </div>
+          );
+        })()}
 
         {/* Tab Selector: Create vs Join */}
         <div className="grid grid-cols-2 gap-1 p-1 bg-[#080D0B]/70 rounded-xl mb-6 border border-[#1A2620]">

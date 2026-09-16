@@ -198,8 +198,14 @@ async function startServer() {
             return;
           }
 
+          socket.emit('room:joined', {
+            roomCode: normalizedCode,
+            playerId: result.player ? result.player.id : data.playerId,
+            player: result.player,
+          });
+
           console.log(
-            `[socket] Player ${data.playerId} joined room ${normalizedCode}`
+            `[socket] Player ${result.player ? result.player.id : data.playerId} (${data.playerName}) joined room ${normalizedCode}`
           );
         } catch (err: any) {
           console.error('[room:join] Error:', err);

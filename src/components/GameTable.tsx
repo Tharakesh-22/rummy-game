@@ -788,6 +788,40 @@ const elapsedTurnSeconds =
                   </div>
                 );
               })()}
+
+              {/* Discarded card indicator below the draw pile indicator */}
+              {(() => {
+                const discardAction =
+                  roomState.lastDiscardAction ||
+                  (roomState.lastAction?.type === 'DISCARD' && roomState.lastAction.card
+                    ? roomState.lastAction
+                    : null);
+
+                if (!discardAction || !discardAction.card) return null;
+
+                const isRed =
+                  discardAction.card.suit === 'HEARTS' || discardAction.card.suit === 'DIAMONDS';
+
+                return (
+                  <div
+                    id="discard-source-indicator"
+                    className="mt-1 px-2 py-0.5 bg-[#090D0B]/90 border border-[#1E2E25] rounded-full text-[9px] sm:text-[10px] text-[#9FB3A8] flex items-center justify-center gap-1 text-center whitespace-nowrap shadow-sm"
+                  >
+                    <span className="font-semibold text-[#D4AF37] max-w-[80px] truncate">
+                      {discardAction.playerName}
+                    </span>
+                    <span className="text-[#8FA399]">
+                      discarded
+                    </span>
+                    <span className={`font-bold inline-flex items-center gap-0.5 ${isRed ? 'text-rose-400' : 'text-zinc-100'}`}>
+                      <span>{discardAction.card.rank}</span>
+                      {discardAction.card.suit && (
+                        <span className="text-xs">{SUIT_SYMBOLS[discardAction.card.suit]}</span>
+                      )}
+                    </span>
+                  </div>
+                );
+              })()}
             </div>
 
             {/* Discard / Open Pile */}
@@ -940,21 +974,18 @@ const elapsedTurnSeconds =
             </div>
           )}
 
-          {/* Last Action Subtitle (Draw actions are shown under the Wild Joker) */}
+          {/* Last Action Subtitle (Draw and Discard actions are shown under the Wild Joker) */}
           {roomState.lastAction &&
             roomState.lastAction.type !== 'DRAW_CLOSED' &&
-            roomState.lastAction.type !== 'DRAW_OPEN' && (
+            roomState.lastAction.type !== 'DRAW_OPEN' &&
+            roomState.lastAction.type !== 'DISCARD' && (
             <div className="mt-2.5 px-3 py-0.5 bg-[#090D0B]/80 border border-[#1E2E25] rounded-full text-[10px] sm:text-[11px] text-[#9FB3A8] flex items-center gap-1.5">
               <span className="font-semibold text-[#D4AF37]">
                 {roomState.lastAction.playerName}
               </span>
 
               <span>
-                {roomState.lastAction.type === 'DISCARD' &&
-                  `discarded ${roomState.lastAction.card?.rank}${roomState.lastAction.card?.suit ? SUIT_SYMBOLS[roomState.lastAction.card.suit] : ''}`}
-
                 {roomState.lastAction.type === 'DROP' && 'dropped this round'}
-
                 {roomState.lastAction.type === 'DECLARE' && 'declared hand!'}
               </span>
             </div>
